@@ -1,5 +1,33 @@
 # Timelet 界面与可靠性验收记录
 
+## 2026-12-04 P2-E macOS 提醒回归
+
+代码基线 `61605c6`，验证分支 `fix/reminder-regression`。P2-B（`6008a2f`）、P2-C（`9bf6a1b`）和 P2-D（`61605c6`）均已合入本地 `main`。本机为 macOS 26.6.2（25G83）、Apple Silicon。
+
+### 工程验证
+
+通过 `pnpm install --frozen-lockfile`、`pnpm lint`、`pnpm test`（15/15）、`pnpm build`、`pnpm check:desktop`、`cargo fmt --check`、`cargo clippy --locked --all-targets -- -D warnings` 及 `cargo test --locked --lib`（78/78）。本次修改的 4 份 Markdown 均通过 Prettier。全仓 Prettier 另报告基线已有的 `docs/UI_REFERENCE.html` 与 `src-tauri/icons/Timelet.icon/icon.json` 格式差异。
+
+`pnpm bundle:mac` 在允许调用磁盘映像服务后通过，生成正式标识 `com.littleseven.timelet` 的 arm64 Release APP 与 DMG（`src-tauri/target/release/bundle/macos/Timelet.app`、`src-tauri/target/release/bundle/dmg/Timelet_0.1.0_aarch64.dmg`）。`hdiutil verify` 确认 DMG 校验有效。本次产物沿用项目的跳过分发签名配置。
+
+### 隔离数据回归
+
+以 `temp/p2-e/entries.v2.fixture.json` 为样本启动独立 arm64 调试 APP。两条示例条目及近屿选择保留，`entries.json` 自动升级到版本 3，条目通知保持关闭，发生记录为空。`entries.v2.backup.json` 与原样本逐字节相同。Rust 测试另覆盖常规写入不轮换独立备份和备份失败保护。
+
+显式回退已实际执行：结束测试 APP，另存 v3 快照后将备份原子复制回 `entries.json`。取自 `7493ee0` 的 v2 存储读取器拒绝 v3，成功读回恢复后的两条条目及近屿。再次启动独立 APP 会重新迁移；复验确认 v3 内容一致，独立备份的内容、inode 和修改时间均保持一致。自动测试仅启动隔离包进程，系统授权与通知操作留待下列实机验收。
+
+### 项目所有者实机验收待办
+
+从 Finder 打开 `temp/p2-e/Timelet P2-E Regression.app`。测试副本标识为 `com.littleseven.timelet.regression.p2e`，数据位于 `~/Library/Application Support/com.littleseven.timelet.regression.p2e/`。每次通知验证使用不同标题和几分钟后到点的新提醒，预览中确认目标时刻。记录结果、系统版本与通知样式。
+
+- [ ] 首次启动后，在主窗口设置的“提醒与通知”点击“请求通知权限”，确认此时才出现系统授权弹窗，且弹窗显示测试副本名称。
+- [ ] 选择拒绝并核对设置显示受限；让一条提醒到点，确认条目仍待处理。进入系统通知设置重新允许测试副本，返回后核对状态并让新提醒到点。
+- [ ] 主窗口前台与关闭主窗口时各触发一条通知，核对标题与日期时间，确认关窗后菜单栏和调度仍运行。
+- [ ] 分别展开实际通知，点“完成”和“稍后提醒”。在主窗口与面板核对状态，确认循环提醒只完成本次；稍后应按默认 10 分钟重发一次。另点一条通知正文，确认打开主窗口并定位正确条目。
+- [ ] 稍后一条提醒并开启全局暂停，在两个截止时间前从菜单栏退出并重开测试副本，核对稍后时间和暂停截止时间。暂停期间无新增通知，手动恢复后核对到期条目，重复提醒无重复投递。
+- [ ] 分别归档和删除一条循环提醒，核对通知中心中的相关通知已撤回，并等待下一次有效时刻确认无后续通知。短时验收可另用已稍后的条目，在稍后截止前归档或删除。
+- [ ] 补测专注模式、睡眠唤醒和保存失败后的界面恢复路径。最低 macOS 12 的运行及分发签名/公证留在发布验收。
+
 ## 2026-10-19 P2-B 提醒数据模型基础
 
 P2-A 已以 `7493ee0` 整合并推送主干，合并树与验收功能分支一致，原短期分支已安全删除。当前 `feat/reminder-storage` 只增加已批准的 chrono 直接依赖及 `reminders.rs` 数据模型，不改变原有条目文件协议、读取路径、启动行为或通知功能。
