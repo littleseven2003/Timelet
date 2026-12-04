@@ -1,18 +1,18 @@
 # 时屿体验升级与功能补齐计划
 
-状态：M4 已以 `223ea39` 整合主干，macOS 主干构建通过；Windows 开发、远程构建及手动验收移至后续。P2 计划已确认并整合主干，P2-A 已接入原生通知适配和独立测试 APP，当前设备核心原生能力验证通过，原生、主窗口、面板、托盘与重启数据回归均通过，已完成验收并按计划整合，下一步为 P2-B 数据与迁移；P2-B–E 与 P3–P4 尚未实施。
+主干基线为 `0.1.0`。M4 已以 `223ea39` 按 macOS 优先范围合入，Windows 开发、远程构建及手动验收暂缓。P2-A 已以 `7493ee0` 合入，下一阶段为 P2-B 数据与迁移。实机结果和剩余验收见 [VALIDATION.md](VALIDATION.md)。
 
 ## 1. 目标与范围
 
 以《时屿（Timelet）软件产品与体验设计思路》为目标体验，在已完成的 M3 成果上演进，保留 Tauri 2、Vue 3、TypeScript、Rust、本地 JSON 存储与中文优先的结构。先让时间准确、数据可靠，再完成界面与三类条目的日常操作，最后增加低频增强能力。
 
-已确认的界面及交互以 [DESIGN.md](DESIGN.md) 第 4–9 节为准，交互定稿保存为 [UI_REFERENCE.html](UI_REFERENCE.html)。本轮按已提出的 P0/P1 范围继续实施；P2–P4 新依赖和版本调整仍需具体确认，不提前合并或发布。
+已确认的界面及交互以 [DESIGN.md](DESIGN.md) 第 4–9 节为准，交互定稿见 [UI_REFERENCE.html](UI_REFERENCE.html)。第 6 节保留总体分阶段方案，第 9–22 节记录历次实施与范围决策，已批准的 macOS P2 范围见第 23 节。
 
 不新增顶层目录，不重做正式图标，不引入大型组件库，不扩展账号、云同步、复杂日历、社交、打卡或统计系统。现有日历选择器、设计变量、置顶、备注和手动排序保留并完善；条目颜色设置按最新决定删除，类型图标、整页背景、面板入口、表单与关于布局按已确认定稿对齐。
 
 ## 2. 初次审计记录（历史基线）
 
-下表与第 3 节保留初次问题记录，不代表本轮完成后的现状；当前实现以 DESIGN.md 5.10 为准，历次验证见第 9–12 节，最新整合决定见第 13 节。
+下表与第 3 节保留初次问题记录。现有实现与定稿的差异见 [DESIGN.md 第 5.10 节](DESIGN.md#510-定稿参照与实现边界)，M3 整合决定见第 13 节。
 
 初次检查基线：`feat/m3-polish`，提交 `fc1e3ce`；比 `main` 多 40 个提交。检查开始时工作区干净，三个工程版本字段均为 `0.1.0`，未发现版本标签。M4 双平台构建与 M5 发布准备不视为已经完成。
 
@@ -156,17 +156,16 @@
 ## 7. 版本控制与路线图调整提案
 
 - 历史 M0–M3 保留，不重写或压缩已有提交，不在未验收时补打历史标签。
-- 原计划 P0 在 `feat/m3-polish` 收尾；复查时已有 `feat/entry-lifecycle` 叠加其上，本轮保留并续接该历史。达到验收门槛后先处理既有分支合并，后续新功能从 main 切短分支；每个分支以 `git merge --no-ff` 合并。未合并的用户分支不删除；已合并分支的删除在本计划获批后按约定收尾。
-- 提交遵循英文 type + 中文描述，例如 `fix(entry): 修正当天条目的过期判定`、`feat(entry): 新增归档与恢复`。存储、界面、通知、文档分别提交，保证可回溯。
+- 原计划 P0 在 `feat/m3-polish` 收尾；复查时已有 `feat/entry-lifecycle` 叠加其上，实施沿用该历史。现行分支、提交与合入约定见 [Git 协作规范](GIT_WORKFLOW.md)。
 - 不把里程碑号当版本号；保留当前 0.1.0 基线。建议 P1–P2 组成 **v0.2** 核心体验版本，P3 为 **v0.3** 增强版本，P4 为 **v0.4** 数据版本；这是待批准的新路线，将提醒能力从原 v0.3 提前到 v0.2。
 - 现行路线中的法定节假日/调休、农历、英文启用、纯黑主题没有因本计划而删除，继续列为后续候选，不挤入新设计核心闭环。
-- `package.json`、`src-tauri/Cargo.toml`、`src-tauri/tauri.conf.json` 与锁文件的版本信息同步。只在功能与安装包验收满足条件后于 main 打发布标签，不提前宣称稳定发布。
+- 版本字段、锁文件与发布标签按 [Git 协作规范第 7 节](GIT_WORKFLOW.md#7-版本号管理)管理。
 
 ## 8. 新依赖与平台限制
 
 P0–P1 不计划新增依赖；优先复用已有组件和运行时。
 
-P2 候选为官方 `tauri-plugin-notification`（及需要权限界面时对应前端包）与 Rust 日历时间库 `chrono`；P4 候选为官方原生文件选择插件 `tauri-plugin-dialog`。这些仅为技术提案，尚未安装；原生通知动作适配可能需要平台专用依赖，在验证后提交明确名称、用途和权限范围，不能视为已获笼统批准。
+初始 P2 提案曾考虑 `tauri-plugin-notification` 及相应前端包、Rust 日历时间库 `chrono`。macOS 已改为第 23 节获批的原生方案；下表保留初始跨平台能力比较。P4 的原生文件选择插件 `tauri-plugin-dialog` 仍为候选。
 
 | 能力                | macOS                                             | Windows                                                                                |
 | ------------------- | ------------------------------------------------- | -------------------------------------------------------------------------------------- |
@@ -354,7 +353,7 @@ Windows 手动验收按项目所有者要求暂停，远程构建保持可用；
 
 版本继续为 `0.1.0`，保留 Windows 代码、安装配置及历史证据；后续提醒开发以 macOS 为首个适配平台，Windows 在恢复阶段单独验收。
 
-收尾结果：工作流调整提交 `91b33fd`，构建验证基线 `afb2a73`；[运行 39189236658](https://github.com/littleseven2003/Timelet/actions/runs/39189236658) 的 macOS 作业在 7 分 33 秒内通过全部检查及 APP/DMG 打包、校验和上传，Windows 作业跳过。本阶段按确认的 macOS 范围完成验收，按本节授权以 `--no-ff` 整合，实际合并节点以 Git 历史为准。P2 仍需具体计划和依赖确认后开始，M5/M6 尚未实施。
+收尾结果：工作流调整提交 `91b33fd`，构建验证基线 `afb2a73`；[运行 39189236658](https://github.com/littleseven2003/Timelet/actions/runs/39189236658) 的 macOS 作业在 7 分 33 秒内通过全部检查及 APP/DMG 打包、校验和上传，Windows 作业跳过。本阶段按确认的 macOS 范围完成验收，以 `223ea39` 整合主干。随后确认的 P2 方案见第 23 节，M5/M6 尚未实施。
 
 ## 23. P2 macOS 基础提醒闭环实施计划（已确认，2026-10-19）
 
@@ -384,7 +383,7 @@ P2 含三类条目的基础通知：独立提醒必须填写日期和时刻，�
 
 原生验证必须在独立标识的真实 APP 中覆盖首次授权、拒绝/恢复、前后台投递、点击打开条目、完成与稍后按钮、隐藏 Dock 后操作；检查最低 macOS 12 API 可用性。绑定接口存在不等于实际 APP 可用；若签名、系统或桥接限制使方案不可行，暂停该步骤并报告调整，不静默移除通知动作。专注模式和系统通知样式可能抑制横幅，不将系统接受请求等同于用户已经看到。
 
-依据（核对日期 2026-10-19）：[Tauri 通知与 Actions 平台限制](https://v2.tauri.app/plugin/notification/)、[Apple 可交互通知](https://developer.apple.com/documentation/usernotifications/declaring-your-actionable-notification-types)、[UserNotifications 绑定](https://docs.rs/objc2-user-notifications/0.3.2/objc2_user_notifications/)、[通知中心回调接口](https://docs.rs/objc2-user-notifications/0.3.2/objc2_user_notifications/trait.UNUserNotificationCenterDelegate.html)、[Chrono](https://docs.rs/chrono/0.4.45/chrono/)。
+依据（核对日期 2026-10-19）：[Tauri 通知与 Actions 平台限制](https://v2.tauri.app/plugin/notification/)、[Apple 可交互通知](https://developer.apple.com/documentation/usernotifications/declaring-your-actionable-notification-types)、[UserNotifications 绑定](https://docs.rs/objc2-user-notifications/latest/objc2_user_notifications/)、[通知中心回调接口](https://docs.rs/objc2-user-notifications/latest/objc2_user_notifications/trait.UNUserNotificationCenterDelegate.html)、[Chrono](https://docs.rs/chrono/0.4.45/chrono/)。
 
 ### 23.3 数据结构与迁移提案
 
@@ -413,7 +412,7 @@ P2 含三类条目的基础通知：独立提醒必须填写日期和时刻，�
 | P2-D 界面闭环     | `ConfigWindow.vue`、`CountdownPanel.vue`、`EntryEditor.vue`、`EntryRow.vue`、`FeaturedEntry.vue`、`EntryTypeSymbol.vue`、`SettingsSection.vue`、composables/API/locales、日期工具 | 新类型与已完成入口、两窗口共用动作、权限和失败恢复；近屿/排序/搜索均识别提醒 |
 | P2-E 验收与文档   | 当前 macOS 工作流、DESIGN、README、VALIDATION、本地忽略的手册                                                                                                                     | 独立数据 APP 回归、macOS 远程打包、重启持久化、通知动作与主窗口关闭后提醒    |
 
-按存储、调度、原生适配、界面职责分步提交，描述使用中文。P2-A 使用 `feat/macos-notifications`，后续数据/调度/界面采用短期分支从主干逐批开展；每次合并前验证并同步文档，使用 `--no-ff`。功能分支推送需更新 macOS 工作流的分支匹配范围，Windows 作业继续跳过。
+P2-A 使用 `feat/macos-notifications`，后续从主干依次开展数据、调度和界面工作。提交、验收及合入遵循 [Git 协作规范](GIT_WORKFLOW.md)。macOS 工作流已覆盖 `feat/**` 的相关路径推送，Windows 作业继续跳过。
 
 界面沿用现有主题、类型图标和紧凑布局；提醒才显示完成/稍后，暂停在提醒可用后出现，设置显示授权状态和明确恢复入口。不先展示空开关，不在本阶段进行发布后的视觉重构。macOS 无法投递时保留待处理与稍后数据，并显示实际权限/错误状态。Windows 代码按目标条件隔离，新能力明确未适配，保持现有倒数日/正数日逻辑可读；Windows 编译及交互不计为通过。
 
@@ -425,10 +424,10 @@ P2 含三类条目的基础通知：独立提醒必须填写日期和时刻，�
 
 本计划已获确认：采用 macOS 原生通知方案及上述 5 项直接依赖、版本 2 到 3 的保留数据迁移，以及默认提醒时刻/稍后/暂停/逾期补算规则。先执行 P2-A；原生验证失败时不绕过平台限制继续宣称 P2 完成。业务开发期间保持 `0.1.0`，v0.2 版本号与正式发布节点另行确认，不因本计划自动升版或打标签。
 
-### 23.7 P2-A 实施进展
+### 23.7 P2-A 实施与合入结果
 
 实现分支 `feat/macos-notifications`：`a719ccb` 将 4 项 macOS 原生绑定转为直接依赖（复用锁定版本），`e889535` 增加权限读取/请求、类别及动作注册、通知提交/撤回/系统记录查询、载荷校验与回调，以及现有后端目录下的 `examples/notification_probe.rs` 独立验证程序。chrono 在 P2-B 需要日历计算时再按已批准范围接入。
 
 正式应用仅编译适配模块，尚未初始化通知或增加用户侧提醒入口；示例 APP 使用独立 bundle identifier，不初始化条目/设置存储。测试包在被忽略的 `temp/TimeletNotificationCheck.app`，验证程序只记录完成/稍后回调，不进行真实条目写入或重调度。`4c37505` 将 macOS 工作流覆盖 `main`、`feat/**`、`fix/**`，Windows 作业继续跳过。
 
-本地前端 10 项、Rust 17 项（新增原生载荷与非法响应校验）、格式、Clippy 与示例编译通过。[macOS 运行 39192066009](https://github.com/littleseven2003/Timelet/actions/runs/39192066009)（`88fc7c0`）检查及 APP/DMG 打包通过，Windows 作业跳过。项目所有者操作后，独立 APP 已记录授权成功，以及 `open`、`complete`、`snooze` 三种原生动作和完整测试标识；该程序不执行真实完成写盘或稍后重调度。追加确认权限为 `authorized` 且横幅允许；通知已进入系统已投递列表，撤回后待投递与已投递列表均为空。隐藏 Dock 并隐藏窗口后，已观察到新通知的打开回调及窗口恢复，随后完成/稍后回调也均存在。权限关闭后已实测 `denied` 及发送失败提示，重新开启后恢复 `authorized` 与系统接受请求，当前设备核心原生能力验证通过。最低 macOS 12 设备与未知通知样式/专注模式组合仍留发布前验证。合并前静态检查、前端构建及业务测试通过，Rust 17 项再次通过；独立数据调试副本完成创建、编辑、近屿、归档/恢复、正常退出重启保留以及删除后重启不恢复。面板渲染、打开主窗口与失焦收起通过。临时配置显式展示面板，不冒充托盘点击验证；项目所有者已实测确认菜单栏图标的展开/收起与右键打开均正常。托盘提示和主窗口改用配置应用名，生产默认显示不变，测试副本可辨认。P2-A 当前 macOS 范围验收通过；[运行 39211815139](https://github.com/littleseven2003/Timelet/actions/runs/39211815139)（`caafd84`）检查及 APP/DMG 打包成功，Windows 跳过。文档收尾不改变已验证的应用代码，按计划以 `--no-ff` 整合主干，实际节点见 Git 历史。下一步从主干建立 `feat/reminder-storage`，实施 P2-B 数据与迁移，正式提醒仍不提前启用。
+本地前端 10 项、Rust 17 项（新增原生载荷与非法响应校验）、格式、Clippy 与示例编译通过。[macOS 运行 39192066009](https://github.com/littleseven2003/Timelet/actions/runs/39192066009)（`88fc7c0`）检查及 APP/DMG 打包通过，Windows 作业跳过。项目所有者操作后，独立 APP 已记录授权成功，以及 `open`、`complete`、`snooze` 三种原生动作和完整测试标识；该程序不执行真实完成写盘或稍后重调度。追加确认权限为 `authorized` 且横幅允许；通知已进入系统已投递列表，撤回后待投递与已投递列表均为空。隐藏 Dock 并隐藏窗口后，已观察到新通知的打开回调及窗口恢复，随后完成/稍后回调也均存在。权限关闭后已实测 `denied` 及发送失败提示，重新开启后恢复 `authorized` 与系统接受请求，当前设备核心原生能力验证通过。最低 macOS 12 设备与未知通知样式/专注模式组合仍留发布前验证。合并前静态检查、前端构建及业务测试通过，Rust 17 项再次通过；独立数据调试副本完成创建、编辑、近屿、归档/恢复、正常退出重启保留以及删除后重启不恢复。面板渲染、打开主窗口与失焦收起通过。临时配置显式展示面板，不冒充托盘点击验证；项目所有者已实测确认菜单栏图标的展开/收起与右键打开均正常。托盘提示和主窗口改用配置应用名，生产默认显示不变，测试副本可辨认。P2-A 当前 macOS 范围验收通过；[运行 39211815139](https://github.com/littleseven2003/Timelet/actions/runs/39211815139)（`caafd84`）检查及 APP/DMG 打包成功，Windows 跳过。文档收尾后以 `7493ee0` 整合主干。下一阶段为 P2-B 数据与迁移，正式应用尚未启用提醒。通知回调标识与回归细节见 [P2-A 验收记录](VALIDATION.md#2026-10-19-p2-a-macos-原生通知验证)。
