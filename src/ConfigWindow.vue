@@ -4,14 +4,16 @@ import { useI18n } from 'vue-i18n';
 import { invoke } from '@tauri-apps/api/core';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import { getCurrentWindow } from '@tauri-apps/api/window';
-import type { Entry } from './types/entry';
+import type { Entry, EntryType, Occurrence } from './types/entry';
 import { createDraft, useEntries } from './composables/useEntries';
 import { useClock } from './composables/useClock';
 import { useSettings } from './composables/useSettings';
-import { featuredEntry, groupForConfig, sortEntries } from './utils/entries';
+import { useReminders } from './composables/useReminders';
+import { featuredEntry, filterEntries, groupForConfig, sortEntries } from './utils/entries';
 import IslandAtmosphere from './components/IslandAtmosphere.vue';
 import FeaturedEntry from './components/FeaturedEntry.vue';
 import EntryRow from './components/EntryRow.vue';
+import ReminderPause from './components/ReminderPause.vue';
 import EntryEditor from './components/EntryEditor.vue';
 import ConfirmDialog from './components/ConfirmDialog.vue';
 import EntryTypeSymbol from './components/EntryTypeSymbol.vue';
@@ -38,8 +40,17 @@ const {
   setNearIsle,
 } = useEntries();
 const { error: settingsError, retry: retrySettings } = useSettings();
+const {
+  snapshot: reminders,
+  error: reminderError,
+  busy: reminderBusy,
+  isCompleted,
+  timingFor,
+  reload: reloadReminders,
+  revoke,
+} = useReminders();
 const now = useClock();
-type Nav = 'now' | 'countdown' | 'elapsed' | 'archive' | 'settings' | 'about';
+type Nav = 'now' | EntryType | 'completed' | 'archive' | 'settings' | 'about';
 const nav = ref<Nav>('now');
 const search = ref('');
 const expanded = ref<string | null>(null);
@@ -53,6 +64,7 @@ const nearIsleSnapshot = ref(false);
 const isNew = ref(false);
 const editor = ref<InstanceType<typeof EntryEditor>>();
 const mainContent = ref<HTMLElement>();
+const completedHeading = ref<HTMLElement>();
 const dirty = computed(
   () =>
     editing.value !== null &&
@@ -68,9 +80,22 @@ const pendingDialog = ref<{
   danger?: boolean;
   run: () => Promise<void> | void;
 } | null>(null);
-const active = computed(() => entries.value.filter((entry) => !entry.archived));
+const unarchived = computed(() => entries.value.filter((entry) => !entry.archived));
+const active = computed(() => unarchived.value.filter((entry) => !isCompleted(entry)));
+const completed = computed(() => {
+  const byId = new Map(unarchived.value.map((entry) => [entry.id, entry]));
+  return (reminders.value?.reminderState.occurrences ?? [])
+    .flatMap((occurrence) => {
+      const entry = byId.get(occurrence.entryId);
+      return occurrence.status === 'completed' &&
+        entry?.notification?.revision === occurrence.revision
+        ? [{ entry, occurrence }]
+        : [];
+    })
+    .sort((a, b) => Date.parse(b.occurrence.plannedAt) - Date.parse(a.occurrence.plannedAt));
+});
 const nearIsleEntry = computed(
-  () => active.value.find((entry) => entry.id === nearIsleEntryId.value) ?? null,
+  () => unarchived.value.find((entry) => entry.id === nearIsleEntryId.value) ?? null,
 );
 const nearIsleReplacement = computed(() =>
   nearIsleEntry.value && nearIsleEntry.value.id !== editing.value?.id
@@ -81,7 +106,9 @@ const counts = computed(() => ({
   now: active.value.length,
   countdown: active.value.filter((e) => e.entryType === 'countdown').length,
   elapsed: active.value.filter((e) => e.entryType === 'elapsed').length,
-  archive: entries.value.length - active.value.length,
+  reminder: active.value.filter((e) => e.entryType === 'reminder').length,
+  completed: completed.value.length,
+  archive: entries.value.length - unarchived.value.length,
 }));
 const today = computed(() =>
   new Date(now.value).toLocaleDateString(locale.value, {
@@ -90,14 +117,15 @@ const today = computed(() =>
     weekday: 'long',
   }),
 );
-const isList = computed(() => !['settings', 'about'].includes(nav.value));
+const isList = computed(() => !['completed', 'settings', 'about'].includes(nav.value));
 const filtered = computed(() => {
-  const query = search.value.trim().toLocaleLowerCase();
-  return entries.value.filter((entry) => {
-    if ((nav.value === 'archive') !== !!entry.archived) return false;
-    if (['countdown', 'elapsed'].includes(nav.value) && entry.entryType !== nav.value) return false;
-    return !query || `${entry.name}\n${entry.note ?? ''}`.toLocaleLowerCase().includes(query);
-  });
+  const list =
+    nav.value === 'archive' ? entries.value.filter((entry) => entry.archived) : active.value;
+  const type =
+    nav.value === 'countdown' || nav.value === 'elapsed' || nav.value === 'reminder'
+      ? nav.value
+      : undefined;
+  return filterEntries(list, type, search.value);
 });
 const manual = computed(() => active.value.some((e) => e.sortIndex != null));
 const canOrder = computed(
@@ -105,14 +133,14 @@ const canOrder = computed(
 );
 const featured = computed(() =>
   nav.value === 'now' && !search.value.trim() && !orderDraft.value
-    ? featuredEntry(active.value, nearIsleEntryId.value)
+    ? featuredEntry(active.value, nearIsleEntryId.value, timingFor)
     : null,
 );
 const groups = computed(() => {
   const list = filtered.value.filter((e) => e.id !== featured.value?.id);
   if (search.value.trim() || nav.value === 'archive' || manual.value)
-    return [{ key: 'all', items: sortEntries(list, now.value) }];
-  return groupForConfig(list, now.value);
+    return [{ key: 'all', items: sortEntries(list, now.value, timingFor) }];
+  return groupForConfig(list, now.value, timingFor);
 });
 
 function focusEntry(id?: string) {
@@ -128,6 +156,29 @@ function focusEntry(id?: string) {
 function resetContentScroll() {
   void nextTick(() => {
     if (mainContent.value) mainContent.value.scrollTop = 0;
+  });
+}
+function toggleExpanded(id: string) {
+  expanded.value = expanded.value === id ? null : id;
+}
+async function focusAfterCompletion(id: string, operation: Promise<boolean>) {
+  if (await operation) closeReminder(id);
+}
+function closeReminder(id: string) {
+  expanded.value = null;
+  focusEntry(id);
+}
+async function revokeOccurrence(entry: Entry, occurrence: Occurrence) {
+  if (await revoke(entry, occurrence)) {
+    message.value = t('reminder.revoked');
+    await nextTick();
+    completedHeading.value?.focus();
+  }
+}
+function occurrenceDate(occurrence: Occurrence) {
+  return new Date(occurrence.plannedAt).toLocaleString(locale.value, {
+    dateStyle: 'medium',
+    timeStyle: 'short',
   });
 }
 async function run(action: () => Promise<void>, success?: string) {
@@ -180,8 +231,15 @@ function beginEdit(entry?: Entry) {
     if (!isList.value || nav.value === 'archive') nav.value = 'now';
     isNew.value = !entry;
     editing.value = entry ? { ...entry } : createDraft();
-    if (!entry && nav.value === 'elapsed') {
-      editing.value.entryType = 'elapsed';
+    if (!entry && (nav.value === 'elapsed' || nav.value === 'reminder')) {
+      editing.value.entryType = nav.value;
+      if (nav.value === 'reminder') {
+        editing.value.time = '09:00';
+        editing.value.notification = {
+          revision: crypto.randomUUID(),
+          enabledAt: new Date().toISOString(),
+        };
+      }
     }
     snapshot.value = JSON.stringify(editing.value);
     editingNearIsle.value = !!entry && nearIsleEntryId.value === entry.id;
@@ -308,23 +366,25 @@ function dropOn(id: string) {
   dragId.value = null;
 }
 async function finishOrder() {
-  if (
-    orderDraft.value &&
-    (await run(() => reorder(orderDraft.value!.map((e) => e.id)), t('common.saved')))
-  )
+  const draft = orderDraft.value;
+  if (!draft) return;
+  const visibleIds = new Set(draft.map((entry) => entry.id));
+  const hidden = unarchived.value.filter((entry) => !visibleIds.has(entry.id));
+  if (await run(() => reorder([...draft, ...hidden].map((entry) => entry.id)), t('common.saved'))) {
     orderDraft.value = null;
+  }
 }
 async function resetOrder() {
   await run(
     () =>
       reorder(
-        active.value.map((e) => e.id),
+        unarchived.value.map((e) => e.id),
         true,
       ),
     t('common.saved'),
   );
 }
-watch(entries, () => {
+watch(active, () => {
   if (orderDraft.value) {
     const current = active.value
       .map((e) => `${e.id}:${e.pinned}`)
@@ -343,7 +403,7 @@ watch(entries, () => {
 function keydown(event: KeyboardEvent) {
   if (event.key === 'Escape' && !pendingDialog.value) {
     if (editing.value) cancelEdit();
-    else expanded.value = null;
+    else if (expanded.value) closeReminder(expanded.value);
   }
   if ((event.metaKey || event.ctrlKey) && event.key === 'Enter' && editing.value) {
     event.preventDefault();
@@ -352,10 +412,7 @@ function keydown(event: KeyboardEvent) {
 }
 
 type PendingAction =
-  | { kind: 'create' }
-  | { kind: 'edit'; id: string }
-  | { kind: 'list' }
-  | { kind: 'reminders' };
+  { kind: 'create' } | { kind: 'edit'; id: string } | { kind: 'list' } | { kind: 'reminders' };
 let stopAction: UnlistenFn | undefined, stopClose: UnlistenFn | undefined;
 let disposed = false;
 async function consumePending() {
@@ -430,7 +487,7 @@ onBeforeUnmount(() => {
       </div>
       <nav :aria-label="t('config.navigation')">
         <button
-          v-for="key in ['now', 'countdown', 'elapsed'] as const"
+          v-for="key in ['now', 'countdown', 'elapsed', 'reminder'] as const"
           :key="key"
           class="nav-item"
           :class="{ active: nav === key }"
@@ -447,7 +504,7 @@ onBeforeUnmount(() => {
       </nav>
       <nav class="nav-low" :aria-label="t('config.otherNavigation')">
         <button
-          v-for="key in ['archive', 'settings', 'about'] as const"
+          v-for="key in ['completed', 'archive', 'settings', 'about'] as const"
           :key="key"
           class="nav-item"
           :class="{ active: nav === key }"
@@ -456,7 +513,9 @@ onBeforeUnmount(() => {
           @click="navigate(key)"
         >
           <InterfaceSymbol :name="key" /><span>{{ t(`config.nav.${key}`) }}</span
-          ><small v-if="key === 'archive' && counts.archive">{{ counts.archive }}</small>
+          ><small v-if="(key === 'completed' || key === 'archive') && counts[key]">
+            {{ counts[key] }}
+          </small>
         </button>
       </nav>
     </aside>
@@ -471,6 +530,13 @@ onBeforeUnmount(() => {
       <div v-if="settingsError && nav !== 'settings'" class="error-notice" role="alert">
         {{ settingsError
         }}<button class="btn" type="button" @click="retrySettings">{{ t('common.retry') }}</button>
+      </div>
+      <div v-if="reminderError && !editing" class="error-notice" role="alert">
+        <strong>{{ t('reminder.actionError') }}</strong>
+        <p>{{ reminderError }}</p>
+        <button class="btn" type="button" :disabled="reminderBusy" @click="reloadReminders">
+          {{ t('common.retry') }}
+        </button>
       </div>
       <div v-if="actionError && !editing && !pendingDialog" class="error-notice" role="alert">
         {{ actionError
@@ -495,6 +561,7 @@ onBeforeUnmount(() => {
       </div>
       <EntryEditor
         v-if="editing"
+        :key="editing.id"
         ref="editor"
         v-model="editing"
         v-model:near-isle="editingNearIsle"
@@ -513,15 +580,22 @@ onBeforeUnmount(() => {
             <span class="eyebrow">{{ today }}</span>
             <h1>{{ t(`config.nav.${nav}`) }}</h1>
           </div>
-          <button
-            class="btn btn--primary"
-            data-create
-            type="button"
-            :disabled="busy || !loaded || !!error"
-            @click="beginEdit()"
-          >
-            <InterfaceSymbol name="plus" />{{ t('config.addEntry') }}
-          </button>
+          <div class="header-actions">
+            <ReminderPause
+              v-if="nav === 'now' || nav === 'reminder'"
+              :now="now"
+              :has-reminders="active.some((entry) => !!entry.notification)"
+            />
+            <button
+              class="btn btn--primary"
+              data-create
+              type="button"
+              :disabled="busy || !loaded || !!error"
+              @click="beginEdit()"
+            >
+              <InterfaceSymbol name="plus" />{{ t('config.addEntry') }}
+            </button>
+          </div>
         </header>
         <div class="list-toolbar">
           <label class="search"
@@ -603,7 +677,16 @@ onBeforeUnmount(() => {
           </div>
         </template>
         <template v-else>
-          <FeaturedEntry v-if="featured" :entry="featured" :now="now" @edit="beginEdit" />
+          <FeaturedEntry
+            v-if="featured"
+            :entry="featured"
+            :now="now"
+            :expanded="expanded === featured.id"
+            :disabled="busy || !!error"
+            @expand="toggleExpanded(featured.id)"
+            @completing="focusAfterCompletion(featured.id, $event)"
+            @edit="beginEdit"
+          />
           <p v-if="!loaded && !error" class="empty" role="status">{{ t('common.loading') }}</p>
           <div v-else-if="loaded && !filtered.length && !error" class="empty">
             <InterfaceSymbol name="now" />
@@ -641,7 +724,8 @@ onBeforeUnmount(() => {
                 :expanded="expanded === entry.id"
                 :near-isle="nearIsleEntryId === entry.id"
                 :disabled="busy || !!error"
-                @expand="expanded = expanded === entry.id ? null : entry.id"
+                @expand="toggleExpanded(entry.id)"
+                @completing="focusAfterCompletion(entry.id, $event)"
                 @edit="beginEdit(entry)"
                 @pin="togglePin(entry)"
                 @near-isle="toggleNearIsle(entry)"
@@ -658,6 +742,39 @@ onBeforeUnmount(() => {
         <footer v-if="loaded" class="list-count">
           {{ filtered.length }} {{ t('config.entriesUnit') }}
         </footer>
+      </template>
+      <template v-else-if="nav === 'completed'">
+        <header class="page-header">
+          <h1 ref="completedHeading" tabindex="-1">{{ t('config.nav.completed') }}</h1>
+        </header>
+        <p v-if="!reminders && !reminderError" class="empty" role="status">
+          {{ t('common.loading') }}
+        </p>
+        <p v-else-if="reminders && !completed.length" class="empty">
+          {{ t('reminder.completedEmpty') }}
+        </p>
+        <ul v-else class="order-list completed-list">
+          <li v-for="{ entry, occurrence } in completed" :key="occurrence.id">
+            <EntryTypeSymbol :type="entry.entryType" />
+            <span>
+              {{ entry.name }}
+              <small
+                ><time :datetime="occurrence.plannedAt">{{
+                  occurrenceDate(occurrence)
+                }}</time></small
+              >
+            </span>
+            <button
+              class="btn"
+              type="button"
+              :disabled="reminderBusy || busy || !!error"
+              :aria-label="t('reminder.revokeNamed', { name: entry.name })"
+              @click="revokeOccurrence(entry, occurrence)"
+            >
+              {{ t('config.undo') }}
+            </button>
+          </li>
+        </ul>
       </template>
       <template v-else
         ><header class="page-header">
@@ -788,6 +905,12 @@ nav {
 .page-header .btn {
   font-size: 12px;
 }
+.header-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 7px;
+}
 .list-toolbar {
   display: flex;
   align-items: center;
@@ -883,6 +1006,10 @@ nav {
 }
 .order-list small {
   color: var(--ts-text-2);
+}
+.completed-list small {
+  display: block;
+  margin-top: 4px;
 }
 .order-hint {
   font-size: 12px;

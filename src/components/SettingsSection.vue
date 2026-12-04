@@ -3,12 +3,21 @@ import { computed, onMounted, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { disable, enable, isEnabled } from '@tauri-apps/plugin-autostart';
 import { useSettings } from '../composables/useSettings';
+import { useReminders } from '../composables/useReminders';
 import type { AppSettings, ThemeMode } from '../api/settings';
 import SegmentedControl from './SegmentedControl.vue';
 import ToggleSwitch from './ToggleSwitch.vue';
 const { t } = useI18n();
 const iconPlatform = /Mac/i.test(navigator.platform) ? 'mac' : 'windows';
 const { settings, loaded, busy, error, persist, retry } = useSettings();
+const {
+  permission,
+  permissionBusy,
+  permissionError,
+  requestPermission,
+  openNotificationSettings,
+  refreshPermission,
+} = useReminders();
 const actionError = ref('');
 const message = ref('');
 const launchEnabled = ref(false);
@@ -131,6 +140,60 @@ async function toggleLaunch(enabled: boolean) {
           aria-labelledby="theme-label"
           @update:model-value="save({ theme: $event as ThemeMode })"
         />
+      </div>
+    </fieldset>
+    <fieldset :disabled="permissionBusy">
+      <legend>{{ t('reminder.notificationSettings') }}</legend>
+      <div class="settings-row">
+        <span>
+          <strong>{{ t('reminder.permissionLabel') }}</strong>
+          <small role="status">
+            {{
+              permission
+                ? t(
+                    permission.authorization === 'unsupported' && iconPlatform === 'mac'
+                      ? 'reminder.permission.unbundled'
+                      : `reminder.permission.${permission.authorization}`,
+                  )
+                : t(permissionError ? 'reminder.permissionReadFailed' : 'common.loading')
+            }}
+          </small>
+          <small
+            v-if="
+              permission &&
+              (permission.authorization === 'authorized' ||
+                permission.authorization === 'provisional')
+            "
+          >
+            {{ t(permission.alertsEnabled ? 'reminder.alertsOn' : 'reminder.alertsOff') }}
+            ·
+            {{
+              t(permission.notificationCenterEnabled ? 'reminder.centerOn' : 'reminder.centerOff')
+            }}
+          </small>
+        </span>
+        <button
+          v-if="permission?.authorization === 'notDetermined'"
+          class="btn"
+          type="button"
+          @click="requestPermission"
+        >
+          {{ t('reminder.requestPermission') }}
+        </button>
+        <button
+          v-else-if="permission && permission.authorization !== 'unsupported'"
+          class="btn"
+          type="button"
+          @click="openNotificationSettings"
+        >
+          {{ t('reminder.openSystemSettings') }}
+        </button>
+      </div>
+      <div v-if="permissionError" class="error-notice" role="alert">
+        <p>{{ permissionError }}</p>
+        <button type="button" class="btn" @click="refreshPermission">
+          {{ t('common.retry') }}
+        </button>
       </div>
     </fieldset>
   </section>

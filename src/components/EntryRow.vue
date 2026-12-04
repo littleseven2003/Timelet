@@ -2,6 +2,7 @@
 import { computed } from 'vue';
 import { useI18n } from 'vue-i18n';
 import type { Entry } from '../types/entry';
+import { useReminders } from '../composables/useReminders';
 import {
   formatCompactEntryMeta,
   formatCompactEntryText,
@@ -10,6 +11,7 @@ import {
   isExpiredCountdown,
 } from '../utils/entries';
 import EntryTypeSymbol from './EntryTypeSymbol.vue';
+import ReminderActions from './ReminderActions.vue';
 const props = defineProps<{
   entry: Entry;
   now: number;
@@ -27,18 +29,32 @@ defineEmits<{
   restore: [];
   duplicate: [];
   remove: [];
+  completing: [operation: Promise<boolean>];
 }>();
 const { t } = useI18n();
-const text = computed(() => formatEntryText(props.entry, props.now, t));
-const compactText = computed(() => formatCompactEntryText(props.entry, props.now, t));
-const compactMeta = computed(() => formatCompactEntryMeta(props.entry, props.now, t));
+const { pendingFor, timingFor } = useReminders();
+const pending = computed(() => pendingFor(props.entry));
+const timing = computed(() => timingFor(props.entry));
+const text = computed(() => formatEntryText(props.entry, props.now, t, timing.value));
+const compactText = computed(() => formatCompactEntryText(props.entry, props.now, t, timing.value));
+const compactMeta = computed(() => formatCompactEntryMeta(props.entry, props.now, t, timing.value));
+const typeLabels = {
+  countdown: 'config.typeCountdown',
+  elapsed: 'config.typeElapsed',
+  reminder: 'config.typeReminder',
+};
 const fullMeta = computed(
   () =>
-    `${t(
-      props.entry.entryType === 'countdown' ? 'config.typeCountdown' : 'config.typeElapsed',
-    )} · ${formatEntryScheduleMeta(props.entry, props.now, t)}`,
+    `${t(typeLabels[props.entry.entryType])} · ${formatEntryScheduleMeta(props.entry, props.now, t, timing.value)}`,
 );
-const expired = computed(() => isExpiredCountdown(props.entry, props.now));
+const expired = computed(() => isExpiredCountdown(props.entry, props.now, timing.value));
+const status = computed(() => {
+  if (!pending.value) return '';
+  if (pending.value.delivery === 'failed' || pending.value.delivery === 'needsConfirmation') {
+    return t(`reminder.delivery.${pending.value.delivery}`);
+  }
+  return t('reminder.pending');
+});
 </script>
 
 <template>
@@ -49,7 +65,7 @@ const expired = computed(() => isExpiredCountdown(props.entry, props.now));
       :data-entry-id="entry.id"
       :aria-expanded="!!expanded"
       :aria-controls="`detail-${entry.id}`"
-      :aria-label="compact ? `${entry.name} — ${text}` : undefined"
+      :aria-label="compact ? [entry.name, text, status].filter(Boolean).join(' · ') : undefined"
       :title="compact ? `${entry.name} · ${compactMeta} · ${text}` : undefined"
       @click="$emit('expand')"
       @contextmenu.prevent="$emit('expand')"
@@ -64,6 +80,7 @@ const expired = computed(() => isExpiredCountdown(props.entry, props.now));
         >
         <span class="entry-row__meta">
           {{ compact ? compactMeta : fullMeta }}
+          <template v-if="status"> · {{ status }}</template>
         </span>
       </span>
       <span class="entry-row__value" :class="{ expired, elapsed: entry.entryType === 'elapsed' }">
@@ -72,6 +89,13 @@ const expired = computed(() => isExpiredCountdown(props.entry, props.now));
     </button>
     <div v-if="expanded" :id="`detail-${entry.id}`" class="entry-row__detail">
       <p v-if="entry.note" class="entry-row__note">{{ entry.note }}</p>
+      <ReminderActions
+        v-if="pending"
+        :entry="entry"
+        :occurrence="pending"
+        :disabled="disabled"
+        @completing="$emit('completing', $event)"
+      />
       <div class="entry-row__actions">
         <template v-if="!entry.archived">
           <button type="button" :disabled="disabled" @click="$emit('edit')">

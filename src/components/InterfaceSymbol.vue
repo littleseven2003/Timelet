@@ -1,9 +1,20 @@
 <script setup lang="ts">
 defineProps<{
-  name: 'now' | 'archive' | 'settings' | 'about' | 'window' | 'search' | 'arrow' | 'plus' | 'pin';
+  name:
+    | 'now'
+    | 'completed'
+    | 'archive'
+    | 'settings'
+    | 'about'
+    | 'window'
+    | 'search'
+    | 'arrow'
+    | 'plus'
+    | 'pin';
 }>();
 const paths = {
   now: 'M3 15c3-2 5-2 9 0s6 2 9 0M4 19c3-2 5-2 8 0s5 2 8 0M7 11a5 5 0 0 1 10 0',
+  completed: 'M5 12l4 4L19 6',
   archive: 'M4 4h16v4H4zM5 8v12h14V8M10 12h4',
   settings: 'M4 6h16M4 12h16M4 18h16M8 3v6M16 9v6M10 15v6',
   about: 'M12 16v-5M12 7h.01M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z',

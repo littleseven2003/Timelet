@@ -1,24 +1,34 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue';
+import { computed, nextTick, ref } from 'vue';
 import { invoke } from '@tauri-apps/api/core';
 import { useI18n } from 'vue-i18n';
 import { useEntries } from './composables/useEntries';
 import { useSettings } from './composables/useSettings';
 import { useClock } from './composables/useClock';
+import { useReminders } from './composables/useReminders';
 import { panelSelection } from './utils/entries';
 import type { Entry } from './types/entry';
 import FeaturedEntry from './components/FeaturedEntry.vue';
 import EntryRow from './components/EntryRow.vue';
 import IslandAtmosphere from './components/IslandAtmosphere.vue';
 import InterfaceSymbol from './components/InterfaceSymbol.vue';
+import ReminderPause from './components/ReminderPause.vue';
 
 const { t, locale } = useI18n();
 const { entries, nearIsleEntryId, loaded, loading, error, busy, reload, upsert, setNearIsle } =
   useEntries();
 const { settings, error: settingsError, retry: retrySettings } = useSettings();
+const {
+  error: reminderError,
+  busy: reminderBusy,
+  reload: reloadReminders,
+  timingFor,
+} = useReminders();
 const now = useClock();
 const expanded = ref<string | null>(null);
 const actionError = ref('');
+const panel = ref<HTMLElement>();
+const addButton = ref<HTMLButtonElement>();
 const selection = computed(() =>
   panelSelection(
     entries.value,
@@ -26,6 +36,7 @@ const selection = computed(() =>
     now.value,
     settings.value.showExpired,
     settings.value.panelLimit,
+    timingFor,
   ),
 );
 const empty = computed(() => !selection.value.featured && selection.value.groups.length === 0);
@@ -51,11 +62,28 @@ const pin = (entry: Entry) =>
   act(() => upsert({ ...entry, pinned: !entry.pinned, updatedAt: new Date().toISOString() }));
 const toggleNearIsle = (entry: Entry) =>
   act(() => setNearIsle(nearIsleEntryId.value === entry.id ? undefined : entry.id));
+function toggleExpanded(id: string) {
+  expanded.value = expanded.value === id ? null : id;
+}
+async function focusAfterCompletion(id: string, operation: Promise<boolean>) {
+  if (await operation) closeReminder(id);
+}
+function closeReminder(id: string) {
+  expanded.value = null;
+  void nextTick(() => {
+    const row = Array.from(
+      panel.value?.querySelectorAll<HTMLElement>('[data-entry-id]') ?? [],
+    ).find((item) => item.dataset.entryId === id);
+    (row ?? addButton.value)?.focus();
+  });
+}
 </script>
 
 <template>
   <aside
+    ref="panel"
     class="panel"
+    @keydown.esc="expanded && closeReminder(expanded)"
     @contextmenu.self.prevent="act(() => invoke('show_panel_menu', { entryId: null }))"
   >
     <IslandAtmosphere :strength="0.7" />
@@ -64,15 +92,26 @@ const toggleNearIsle = (entry: Entry) =>
         <strong>{{ t('panel.brand') }}</strong
         ><span>{{ today }}</span>
       </div>
-      <button
-        class="add-button"
-        type="button"
-        :aria-label="t('panel.addEntry')"
-        :disabled="busy || !!error"
-        @click="openCreate"
-      >
-        <InterfaceSymbol name="plus" />
-      </button>
+      <div class="panel-header-actions">
+        <ReminderPause
+          :now="now"
+          :has-reminders="
+            entries.some(
+              (entry) => !entry.archived && !timingFor(entry)?.completed && !!entry.notification,
+            )
+          "
+        />
+        <button
+          ref="addButton"
+          class="add-button"
+          type="button"
+          :aria-label="t('panel.addEntry')"
+          :disabled="busy || !!error"
+          @click="openCreate"
+        >
+          <InterfaceSymbol name="plus" />
+        </button>
+      </div>
     </header>
     <div class="panel-scroll">
       <div v-if="error" class="error-notice" role="alert">
@@ -85,6 +124,13 @@ const toggleNearIsle = (entry: Entry) =>
       <div v-if="settingsError" class="error-notice" role="alert">
         {{ settingsError
         }}<button class="btn" type="button" @click="retrySettings">{{ t('common.retry') }}</button>
+      </div>
+      <div v-if="reminderError" class="error-notice" role="alert">
+        <strong>{{ t('reminder.actionError') }}</strong>
+        <p>{{ reminderError }}</p>
+        <button class="btn" type="button" :disabled="reminderBusy" @click="reloadReminders">
+          {{ t('common.retry') }}
+        </button>
       </div>
       <div v-if="actionError" class="error-notice" role="alert">
         {{ actionError
@@ -108,7 +154,11 @@ const toggleNearIsle = (entry: Entry) =>
         v-if="selection.featured"
         :entry="selection.featured"
         :now="now"
+        :expanded="expanded === selection.featured.id"
+        :disabled="busy || !!error"
         compact
+        @expand="toggleExpanded(selection.featured.id)"
+        @completing="focusAfterCompletion(selection.featured.id, $event)"
         @edit="openEdit"
       />
       <section v-for="group in selection.groups" :key="group.key" class="panel-group">
@@ -123,7 +173,8 @@ const toggleNearIsle = (entry: Entry) =>
             :near-isle="nearIsleEntryId === entry.id"
             compact
             :disabled="busy || !!error"
-            @expand="expanded = expanded === entry.id ? null : entry.id"
+            @expand="toggleExpanded(entry.id)"
+            @completing="focusAfterCompletion(entry.id, $event)"
             @edit="openEdit(entry)"
             @pin="pin(entry)"
             @near-isle="toggleNearIsle(entry)"
@@ -168,6 +219,12 @@ const toggleNearIsle = (entry: Entry) =>
   gap: 10px;
   align-items: baseline;
   flex-wrap: wrap;
+}
+.panel-header .panel-header-actions {
+  flex-shrink: 0;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 6px;
 }
 .panel-header strong {
   font-size: 16px;
