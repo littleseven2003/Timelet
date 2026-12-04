@@ -94,6 +94,10 @@ export default {
     elapsedHint:
       'Reminds you at {time} on the start date. Past start dates do not trigger notifications.',
     nextNotification: 'Next notification · {time}',
+    lastNotification: 'Most recent scheduled time · {time}',
+    requireDateTime: 'Choose a reminder date and time.',
+    repeatHint: 'Workdays are Monday through Friday.',
+    singleHint: 'Reminds you once at {time} on the selected date.',
     noUpcoming: 'No upcoming notification',
     previewError: 'Could not preview this reminder.',
     completedEmpty: 'There are no completed reminders yet.',
