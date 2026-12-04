@@ -214,3 +214,85 @@ test('整月差对称，时刻正数日不误称过期，无效日期不产生�
   assert.equal(u.isValidDate('2026-02-30'), false);
   assert.equal(u.entryProgress(entry({ createdAt: 'broken' }), now), null);
 });
+
+const reminder = (extra = {}) => entry({ entryType: 'reminder', time: '09:00', ...extra });
+
+test('提醒筛选可匹配标题和备注，并排除其它类型', () => {
+  const byName = reminder({ id: 'name', name: 'Standup' });
+  const byNote = reminder({ id: 'note', note: 'STANDUP agenda' });
+  const countdown = entry({ name: 'Standup' });
+  assert.deepEqual(u.filterEntries([byName, byNote, countdown], 'reminder', ' standUP '), [
+    byName,
+    byNote,
+  ]);
+});
+
+test('待处理提醒先于置顶条目且加入此时分区，手动顺序保持有效', () => {
+  const now = new Date('2026-09-08T10:00:00').getTime();
+  const pending = reminder({ id: 'pending', sortIndex: 2 });
+  const pinned = entry({ id: 'pinned', pinned: true, date: '2026-09-08' });
+  const timingFor = (item) => (item.id === pending.id ? { pending: true } : undefined);
+  assert.deepEqual(u.groupForConfig([pinned, pending], now, timingFor), [
+    { key: 'now', items: [pending, pinned] },
+  ]);
+  assert.deepEqual(
+    u
+      .sortEntries([pinned, { ...pending, sortIndex: undefined }], now, timingFor)
+      .map((item) => item.id),
+    ['pending', 'pinned'],
+  );
+  assert.deepEqual(u.sortEntries([pinned, pending], now, timingFor), [pinned, pending]);
+  const first = entry({ id: 'first', sortIndex: 1 });
+  assert.deepEqual(u.sortEntries([pending, first], now, timingFor), [first, pending]);
+});
+
+test('提醒显示和分区采用后端发生时间', () => {
+  const item = reminder({ repeat: 'workday' });
+  const now = new Date('2026-09-07T08:00:00').getTime();
+  const timing = { plannedAt: new Date('2026-09-16T13:37:00').toISOString() };
+  assert.equal(u.formatCompactEntryText(item, now, compactTranslate, timing), '13:37');
+  assert.equal(u.formatCompactEntryMeta(item, now, compactTranslate, timing), '9月16日');
+  assert.equal(u.sectionOf(item, now, timing), 'later');
+});
+
+test('提醒可设为近屿，单次完成后暂时移出近屿和面板', () => {
+  const item = reminder();
+  const now = new Date('2026-09-07T08:00:00').getTime();
+  assert.equal(u.featuredEntry([item], item.id), item);
+  assert.equal(u.entryProgress(item, now), null);
+  assert.equal(
+    u.featuredEntry([item], item.id, () => ({ completed: true })),
+    null,
+  );
+  assert.deepEqual(
+    u.panelSelection([item], item.id, now, true, 6, () => ({ completed: true })),
+    {
+      featured: null,
+      groups: [],
+    },
+  );
+});
+
+test('提醒占用面板限额，逾期待处理保留，近屿和归档不重复计入', () => {
+  const now = new Date('2026-09-08T08:00:00').getTime();
+  const featured = reminder({ id: 'featured' });
+  const pending = reminder({ id: 'pending' });
+  const expired = reminder({ id: 'expired' });
+  const archived = reminder({ id: 'archived', archived: true });
+  const upcoming = Array.from({ length: 5 }, (_, index) =>
+    reminder({ id: String(index), date: '2026-09-09' }),
+  );
+  const selected = u.panelSelection(
+    [featured, pending, expired, archived, ...upcoming],
+    featured.id,
+    now,
+    false,
+    5,
+    (item) => (item.id === pending.id ? { pending: true } : undefined),
+  );
+  assert.equal(selected.featured, featured);
+  assert.deepEqual(
+    selected.groups.flatMap((group) => group.items.map((item) => item.id)),
+    ['pending', '0', '1', '2'],
+  );
+});

@@ -120,6 +120,9 @@ export function useEntries() {
       pinned: false,
       archived: false,
       sortIndex: undefined,
+      notification: target.notification
+        ? { revision: crypto.randomUUID(), enabledAt: now }
+        : target.notification,
       createdAt: now,
       updatedAt: now,
     });

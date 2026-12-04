@@ -15,6 +15,7 @@ import {
   type SnoozeMinutes,
 } from '../api/entries';
 import type { Entry, Occurrence, ReminderPermission, ReminderSnapshot } from '../types/entry';
+import type { EntryTiming } from '../utils/entries';
 
 const snapshot = ref<ReminderSnapshot | null>(null);
 const permission = ref<ReminderPermission | null>(null);
@@ -35,45 +36,62 @@ const listeners = new Map<string, UnlistenFn>();
 const schedules = computed(
   () => new Map(snapshot.value?.schedules.map(({ entryId, schedule }) => [entryId, schedule])),
 );
+type OccurrenceSummary = { revision: string; completed: boolean; pending?: Occurrence };
 const occurrences = computed(() => {
-  const byEntry = new Map<string, Occurrence[]>();
+  const byEntry = new Map<string, OccurrenceSummary>();
   for (const occurrence of snapshot.value?.reminderState.occurrences ?? []) {
-    const group = byEntry.get(occurrence.entryId);
-    if (group) group.push(occurrence);
-    else byEntry.set(occurrence.entryId, [occurrence]);
+    const summary = byEntry.get(occurrence.entryId) ?? {
+      revision: occurrence.revision,
+      completed: false,
+    };
+    if (occurrence.status === 'completed') summary.completed = true;
+    else if (!summary.pending || comparePending(occurrence, summary.pending) < 0) {
+      summary.pending = occurrence;
+    }
+    byEntry.set(occurrence.entryId, summary);
   }
   return byEntry;
 });
 
 function forEntry(entry: Entry) {
-  if (entry.archived || !entry.notification) return [];
-  return (
-    occurrences.value
-      .get(entry.id)
-      ?.filter((item) => item.revision === entry.notification?.revision) ?? []
-  );
+  if (entry.archived || !entry.notification) return;
+  const summary = occurrences.value.get(entry.id);
+  return summary?.revision === entry.notification.revision ? summary : undefined;
 }
 
 function needsAttention(occurrence: Occurrence) {
   return occurrence.delivery === 'failed' || occurrence.delivery === 'needsConfirmation';
 }
 
+function comparePending(a: Occurrence, b: Occurrence) {
+  return (
+    Number(needsAttention(b)) - Number(needsAttention(a)) ||
+    Date.parse(a.effectiveAt) - Date.parse(b.effectiveAt)
+  );
+}
+
 function pendingFor(entry: Entry) {
-  return forEntry(entry)
-    .filter((item) => item.status === 'pending')
-    .sort(
-      (a, b) =>
-        Number(needsAttention(b)) - Number(needsAttention(a)) ||
-        Date.parse(a.effectiveAt) - Date.parse(b.effectiveAt),
-    )[0];
+  return forEntry(entry)?.pending;
 }
 
 function isCompleted(entry: Entry) {
-  return (
-    entry.entryType === 'reminder' &&
-    !entry.repeat &&
-    forEntry(entry).some((item) => item.status === 'completed')
-  );
+  return entry.entryType === 'reminder' && !entry.repeat && !!forEntry(entry)?.completed;
+}
+
+function timingFor(entry: Entry): EntryTiming | undefined {
+  if (entry.archived || !entry.notification) return;
+  const pending = pendingFor(entry);
+  const schedule = schedules.value.get(entry.id);
+  return {
+    plannedAt:
+      entry.entryType === 'reminder'
+        ? (pending?.effectiveAt ?? schedule?.next?.plannedAt ?? schedule?.latest?.plannedAt)
+        : entry.repeat
+          ? schedule?.next?.plannedAt
+          : undefined,
+    pending: !!pending,
+    completed: isCompleted(entry),
+  };
 }
 
 async function refreshSnapshot() {
@@ -201,6 +219,7 @@ export function useReminders() {
     schedules,
     pendingFor,
     isCompleted,
+    timingFor,
     reload,
     refreshPermission,
     requestPermission: () => changePermission(requestReminderPermission),
