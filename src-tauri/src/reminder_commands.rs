@@ -111,6 +111,26 @@ pub(crate) async fn reminder_request_permission(app: AppHandle) -> Result<bool, 
 }
 
 #[tauri::command]
+pub(crate) fn reminder_open_settings(app: AppHandle) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    {
+        use tauri_plugin_opener::OpenerExt;
+
+        app.opener()
+            .open_url(
+                "x-apple.systempreferences:com.apple.preference.notifications",
+                None::<&str>,
+            )
+            .map_err(|error| error.to_string())
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = app;
+        Err("此平台尚未适配系统通知".into())
+    }
+}
+
+#[tauri::command]
 pub(crate) fn reminder_complete(
     app: AppHandle,
     state: State<'_, EntryStore>,
@@ -177,6 +197,10 @@ pub(crate) fn reminder_retry(
     expected_updated_at: String,
 ) -> Result<bool, String> {
     let changed = state.retry(&entry_id, &occurrence_id, &expected_updated_at)?;
+    #[cfg(target_os = "macos")]
+    if !changed {
+        native::wake(&app);
+    }
     Ok(publish(&app, changed, None))
 }
 

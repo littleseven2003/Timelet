@@ -1,5 +1,21 @@
 import type { DisplayUnit, Entry } from '../types/entry';
 
+export interface EntryTiming {
+  plannedAt?: string;
+  pending?: boolean;
+  completed?: boolean;
+}
+export type TimingFor = (entry: Entry) => EntryTiming | undefined;
+
+export function filterEntries(entries: Entry[], type?: Entry['entryType'], search = ''): Entry[] {
+  const query = search.trim().toLocaleLowerCase();
+  return entries.filter(
+    (entry) =>
+      (!type || entry.entryType === type) &&
+      (!query || `${entry.name}\n${entry.note ?? ''}`.toLocaleLowerCase().includes(query)),
+  );
+}
+
 const DAY = 86_400_000;
 export function parseLocalDate(iso: string): Date {
   const [year, month, day] = iso.split('-').map(Number);
@@ -54,7 +70,8 @@ export function entryDeadline(entry: Entry): Date {
 
 // 从当前日与起始日的较晚者开始；日历递增避免夏令时回拨时停留在同一天。
 // 倒数日与提醒支持循环，正数日始终保留原始锚点。
-export function effectiveDeadline(entry: Entry, nowMs: number): Date {
+export function effectiveDeadline(entry: Entry, nowMs: number, timing?: EntryTiming): Date {
+  if (timing?.plannedAt && entry.entryType !== 'elapsed') return new Date(timing.plannedAt);
   const anchor = entryDeadline(entry);
   if (entry.entryType === 'elapsed' || !entry.time || !entry.repeat) return anchor;
   const [hour, minute] = entry.time.split(':').map(Number);
@@ -71,12 +88,12 @@ export function effectiveDeadline(entry: Entry, nowMs: number): Date {
   return candidate;
 }
 
-export function effectiveDateIso(entry: Entry, nowMs = Date.now()): string {
-  return dateIso(effectiveDeadline(entry, nowMs));
+export function effectiveDateIso(entry: Entry, nowMs = Date.now(), timing?: EntryTiming): string {
+  return dateIso(effectiveDeadline(entry, nowMs, timing));
 }
 
-export function effectiveTime(entry: Entry, nowMs: number): string {
-  const date = effectiveDeadline(entry, nowMs);
+export function effectiveTime(entry: Entry, nowMs: number, timing?: EntryTiming): string {
+  const date = effectiveDeadline(entry, nowMs, timing);
   return `${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`;
 }
 
@@ -113,7 +130,12 @@ export function entryDisplayValue(
   return value == null ? null : { value, unit };
 }
 
-export function isExpiredCountdown(entry: Entry, nowMs = Date.now()): boolean {
+export function isExpiredCountdown(
+  entry: Entry,
+  nowMs = Date.now(),
+  timing?: EntryTiming,
+): boolean {
+  if (timing?.pending) return false;
   if (
     (entry.entryType !== 'countdown' && entry.entryType !== 'reminder') ||
     (entry.time && entry.repeat)
@@ -127,8 +149,8 @@ export function isExpiredCountdown(entry: Entry, nowMs = Date.now()): boolean {
 type Translate = (key: string, params?: Record<string, string | number>) => string;
 
 // 提醒以“今天 / 日期 + 时刻”表达待办瞬间，而不是剩余天数。
-function reminderDayText(entry: Entry, nowMs: number, t: Translate): string {
-  const date = effectiveDeadline(entry, nowMs);
+function reminderDayText(entry: Entry, nowMs: number, t: Translate, timing?: EntryTiming): string {
+  const date = effectiveDeadline(entry, nowMs, timing);
   const now = new Date(nowMs);
   if (
     date.getFullYear() === now.getFullYear() &&
@@ -148,12 +170,17 @@ function reminderDayText(entry: Entry, nowMs: number, t: Translate): string {
   });
 }
 
-export function formatEntryText(entry: Entry, nowMs: number, t: Translate): string {
+export function formatEntryText(
+  entry: Entry,
+  nowMs: number,
+  t: Translate,
+  timing?: EntryTiming,
+): string {
   if (!isValidDate(entry.date)) return '';
   if (entry.entryType === 'reminder') {
-    return `${reminderDayText(entry, nowMs, t)} ${effectiveTime(entry, nowMs)}`;
+    return `${reminderDayText(entry, nowMs, t, timing)} ${effectiveTime(entry, nowMs, timing)}`;
   }
-  if (entry.time) return timedText(entry, nowMs, t);
+  if (entry.time) return timedText(entry, nowMs, t, timing);
   const days = entryDays(entry, startOfToday(nowMs));
   const unit = entry.displayUnit ?? 'day';
   const value = entryUnitValue(entry, unit, nowMs) ?? 0;
@@ -186,11 +213,16 @@ function compactTimedDuration(diff: number, t: Translate): string {
 }
 
 // 快捷面板只保留辨认条目所需的最短时间语义，完整叙述留在主窗口。
-export function formatCompactEntryText(entry: Entry, nowMs: number, t: Translate): string {
+export function formatCompactEntryText(
+  entry: Entry,
+  nowMs: number,
+  t: Translate,
+  timing?: EntryTiming,
+): string {
   if (!isValidDate(entry.date)) return '';
-  if (entry.entryType === 'reminder') return effectiveTime(entry, nowMs);
+  if (entry.entryType === 'reminder') return effectiveTime(entry, nowMs, timing);
   if (entry.time) {
-    const diff = effectiveDeadline(entry, nowMs).getTime() - nowMs;
+    const diff = effectiveDeadline(entry, nowMs, timing).getTime() - nowMs;
     const duration = compactTimedDuration(diff, t);
     if (!duration) {
       if (entry.entryType === 'elapsed') {
@@ -218,13 +250,18 @@ export function formatCompactEntryText(entry: Entry, nowMs: number, t: Translate
   return days < 0 ? t('panel.compact.overdue', { duration }) : duration;
 }
 
-export function formatCompactEntryMeta(entry: Entry, nowMs: number, t: Translate): string {
+export function formatCompactEntryMeta(
+  entry: Entry,
+  nowMs: number,
+  t: Translate,
+  timing?: EntryTiming,
+): string {
   if (!isValidDate(entry.date)) return '';
-  if (entry.entryType === 'reminder') return reminderDayText(entry, nowMs, t);
+  if (entry.entryType === 'reminder') return reminderDayText(entry, nowMs, t, timing);
   if (entry.repeat && entry.time && entry.entryType === 'countdown') {
-    return `${t(`config.repeat.${entry.repeat}`)} · ${effectiveTime(entry, nowMs)}`;
+    return `${t(`config.repeat.${entry.repeat}`)} · ${effectiveTime(entry, nowMs, timing)}`;
   }
-  const date = effectiveDeadline(entry, nowMs);
+  const date = effectiveDeadline(entry, nowMs, timing);
   const now = new Date(nowMs);
   const key =
     date.getFullYear() === now.getFullYear()
@@ -235,20 +272,25 @@ export function formatCompactEntryMeta(entry: Entry, nowMs: number, t: Translate
     month: date.getMonth() + 1,
     day: date.getDate(),
   });
-  return entry.time ? `${dateText} · ${effectiveTime(entry, nowMs)}` : dateText;
+  return entry.time ? `${dateText} · ${effectiveTime(entry, nowMs, timing)}` : dateText;
 }
 
-export function formatEntryScheduleMeta(entry: Entry, nowMs: number, t: Translate): string {
-  const date = effectiveDateIso(entry, nowMs);
+export function formatEntryScheduleMeta(
+  entry: Entry,
+  nowMs: number,
+  t: Translate,
+  timing?: EntryTiming,
+): string {
+  const date = effectiveDateIso(entry, nowMs, timing);
   const occurrence =
     entry.repeat && entry.entryType !== 'elapsed'
-      ? `${t(`config.repeat.${entry.repeat}`)} · ${t('config.nextOccurrence')} ${date}`
+      ? `${t(`config.repeat.${entry.repeat}`)} · ${timing?.pending && entry.entryType === 'reminder' ? date : `${t('config.nextOccurrence')} ${date}`}`
       : date;
-  return entry.time ? `${occurrence} · ${effectiveTime(entry, nowMs)}` : occurrence;
+  return entry.time ? `${occurrence} · ${effectiveTime(entry, nowMs, timing)}` : occurrence;
 }
 
-function timedText(entry: Entry, nowMs: number, t: Translate): string {
-  const diff = effectiveDeadline(entry, nowMs).getTime() - nowMs;
+function timedText(entry: Entry, nowMs: number, t: Translate, timing?: EntryTiming): string {
+  const diff = effectiveDeadline(entry, nowMs, timing).getTime() - nowMs;
   const abs = Math.floor(Math.abs(diff) / 60_000);
   const days = Math.floor(abs / 1440);
   const hours = Math.floor((abs % 1440) / 60);
@@ -271,31 +313,44 @@ function timedText(entry: Entry, nowMs: number, t: Translate): string {
 
 export type EntrySection = 'now' | 'soon' | 'elapsed' | 'later' | 'past';
 const SECTION_ORDER: EntrySection[] = ['now', 'soon', 'elapsed', 'later', 'past'];
-export function sectionOf(entry: Entry, nowMs = Date.now()): EntrySection {
+export function sectionOf(entry: Entry, nowMs = Date.now(), timing?: EntryTiming): EntrySection {
+  if (timing?.pending) return 'now';
   if (entry.entryType === 'elapsed') return 'elapsed';
-  if (isExpiredCountdown(entry, nowMs)) return 'past';
-  const days = daysBetween(new Date(nowMs), effectiveDateIso(entry, nowMs));
+  if (isExpiredCountdown(entry, nowMs, timing)) return 'past';
+  const days = daysBetween(new Date(nowMs), effectiveDateIso(entry, nowMs, timing));
   return days <= 0 ? 'now' : days <= 7 ? 'soon' : 'later';
 }
 
-function compareWithin(a: Entry, b: Entry, nowMs: number): number {
+function compareWithin(
+  a: Entry,
+  b: Entry,
+  nowMs: number,
+  timingFor?: TimingFor,
+  manualOrder = false,
+): number {
+  const aTiming = timingFor?.(a);
+  const bTiming = timingFor?.(b);
+  const pending = Number(!!bTiming?.pending) - Number(!!aTiming?.pending);
+  if (!manualOrder && pending) return pending;
   if (a.pinned !== b.pinned) return a.pinned ? -1 : 1;
   const manual =
     (a.sortIndex ?? Number.MAX_SAFE_INTEGER) - (b.sortIndex ?? Number.MAX_SAFE_INTEGER);
   if (manual) return manual;
-  const diff = effectiveDeadline(a, nowMs).getTime() - effectiveDeadline(b, nowMs).getTime();
-  return (sectionOf(a, nowMs) === 'past' ? -diff : diff) || a.id.localeCompare(b.id);
+  const diff =
+    effectiveDeadline(a, nowMs, aTiming).getTime() - effectiveDeadline(b, nowMs, bTiming).getTime();
+  return (sectionOf(a, nowMs, aTiming) === 'past' ? -diff : diff) || a.id.localeCompare(b.id);
 }
 
 export function groupedEntries(
   entries: Entry[],
   nowMs = Date.now(),
+  timingFor?: TimingFor,
 ): { key: EntrySection; items: Entry[] }[] {
   return SECTION_ORDER.map((key) => ({
     key,
     items: entries
-      .filter((entry) => sectionOf(entry, nowMs) === key)
-      .sort((a, b) => compareWithin(a, b, nowMs)),
+      .filter((entry) => sectionOf(entry, nowMs, timingFor?.(entry)) === key)
+      .sort((a, b) => compareWithin(a, b, nowMs, timingFor)),
   })).filter((group) => group.items.length > 0);
 }
 
@@ -303,23 +358,27 @@ export type ConfigGroup = 'now' | 'week' | 'elapsed' | 'later' | 'past';
 export function groupForConfig(
   entries: Entry[],
   nowMs = Date.now(),
+  timingFor?: TimingFor,
 ): { key: ConfigGroup; items: Entry[] }[] {
-  return groupedEntries(entries, nowMs).map((group) => ({
+  return groupedEntries(entries, nowMs, timingFor).map((group) => ({
     ...group,
     key: group.key === 'soon' ? 'week' : group.key,
   }));
 }
 
-export function sortEntries(entries: Entry[], nowMs = Date.now()): Entry[] {
+export function sortEntries(entries: Entry[], nowMs = Date.now(), timingFor?: TimingFor): Entry[] {
   const manual = entries.some((entry) => entry.sortIndex != null);
   return [...entries].sort((a, b) => {
+    const pending = Number(!!timingFor?.(b)?.pending) - Number(!!timingFor?.(a)?.pending);
+    if (!manual && pending) return pending;
     if (a.pinned !== b.pinned) return a.pinned ? -1 : 1;
     if (!manual) {
       const section =
-        SECTION_ORDER.indexOf(sectionOf(a, nowMs)) - SECTION_ORDER.indexOf(sectionOf(b, nowMs));
+        SECTION_ORDER.indexOf(sectionOf(a, nowMs, timingFor?.(a))) -
+        SECTION_ORDER.indexOf(sectionOf(b, nowMs, timingFor?.(b)));
       if (section) return section;
     }
-    return compareWithin(a, b, nowMs);
+    return compareWithin(a, b, nowMs, timingFor, manual);
   });
 }
 
@@ -338,12 +397,13 @@ function repeatCycleStart(entry: Entry, end: Date, created: Date): Date {
 export function entryProgress(
   entry: Entry,
   nowMs: number,
+  timing?: EntryTiming,
 ): { progress: number; days: number; start: string; end: string } | null {
-  if (entry.archived || entry.entryType !== 'countdown' || isExpiredCountdown(entry, nowMs))
+  if (entry.archived || entry.entryType !== 'countdown' || isExpiredCountdown(entry, nowMs, timing))
     return null;
   const created = new Date(entry.createdAt);
   if (!Number.isFinite(created.getTime()) || !isValidDate(entry.date)) return null;
-  const end = entry.repeat ? effectiveDeadline(entry, nowMs) : entryDeadline(entry);
+  const end = entry.repeat ? effectiveDeadline(entry, nowMs, timing) : entryDeadline(entry);
   const start = entry.repeat ? repeatCycleStart(entry, end, created) : created;
   const span = entry.time ? end.getTime() - start.getTime() : daysBetween(start, entry.date);
   const passed = entry.time ? nowMs - start.getTime() : ordinal(new Date(nowMs)) - ordinal(start);
@@ -356,8 +416,17 @@ export function entryProgress(
   };
 }
 
-export function featuredEntry(entries: Entry[], nearIsleEntryId?: string | null): Entry | null {
-  return entries.find((entry) => entry.id === nearIsleEntryId && entry.archived !== true) ?? null;
+export function featuredEntry(
+  entries: Entry[],
+  nearIsleEntryId?: string | null,
+  timingFor?: TimingFor,
+): Entry | null {
+  return (
+    entries.find(
+      (entry) =>
+        entry.id === nearIsleEntryId && entry.archived !== true && !timingFor?.(entry)?.completed,
+    ) ?? null
+  );
 }
 
 export function panelSelection(
@@ -366,16 +435,20 @@ export function panelSelection(
   nowMs: number,
   showExpired: boolean,
   limit = 6,
+  timingFor?: TimingFor,
 ) {
-  const active = entries.filter((entry) => !entry.archived);
+  const active = entries.filter((entry) => !entry.archived && !timingFor?.(entry)?.completed);
   const featured = featuredEntry(active, nearIsleEntryId);
   const visible = active.filter(
-    (entry) => entry.id === featured?.id || showExpired || !isExpiredCountdown(entry, nowMs),
+    (entry) =>
+      entry.id === featured?.id ||
+      showExpired ||
+      !isExpiredCountdown(entry, nowMs, timingFor?.(entry)),
   );
   const rest = visible.filter((entry) => entry.id !== featured?.id);
   const cap = Math.max(5, Math.min(8, Number.isFinite(limit) ? Math.trunc(limit) : 6));
-  const selected = groupedEntries(rest, nowMs)
+  const selected = groupedEntries(rest, nowMs, timingFor)
     .flatMap((group) => group.items)
     .slice(0, cap - (featured ? 1 : 0));
-  return { featured, groups: groupedEntries(selected, nowMs) };
+  return { featured, groups: groupedEntries(selected, nowMs, timingFor) };
 }

@@ -2,6 +2,8 @@
 import { computed } from 'vue';
 import { useI18n } from 'vue-i18n';
 import type { Entry } from '../types/entry';
+import { useReminders } from '../composables/useReminders';
+import ReminderActions from './ReminderActions.vue';
 import {
   entryProgress,
   formatCompactEntryMeta,
@@ -10,19 +12,35 @@ import {
   formatEntryText,
   isExpiredCountdown,
 } from '../utils/entries';
-const props = defineProps<{ entry: Entry; now: number; compact?: boolean }>();
-defineEmits<{ edit: [entry: Entry] }>();
+const props = defineProps<{
+  entry: Entry;
+  now: number;
+  compact?: boolean;
+  expanded?: boolean;
+  disabled?: boolean;
+}>();
+defineEmits<{ edit: [entry: Entry]; expand: []; completing: [operation: Promise<boolean>] }>();
 const { t } = useI18n();
-const progress = computed(() => entryProgress(props.entry, props.now));
+const { pendingFor, timingFor } = useReminders();
+const pending = computed(() => pendingFor(props.entry));
+const timing = computed(() => timingFor(props.entry));
+const progress = computed(() => entryProgress(props.entry, props.now, timing.value));
 const dot = computed(() => {
   const angle = ((135 + (progress.value?.progress ?? 0) * 270) * Math.PI) / 180;
   return { x: 70 + 55 * Math.cos(angle), y: 65 + 55 * Math.sin(angle) };
 });
-const text = computed(() => formatEntryText(props.entry, props.now, t));
-const compactText = computed(() => formatCompactEntryText(props.entry, props.now, t));
-const compactMeta = computed(() => formatCompactEntryMeta(props.entry, props.now, t));
-const fullMeta = computed(() => formatEntryScheduleMeta(props.entry, props.now, t));
-const expired = computed(() => isExpiredCountdown(props.entry, props.now));
+const text = computed(() => formatEntryText(props.entry, props.now, t, timing.value));
+const compactText = computed(() => formatCompactEntryText(props.entry, props.now, t, timing.value));
+const compactMeta = computed(() => formatCompactEntryMeta(props.entry, props.now, t, timing.value));
+const fullMeta = computed(() => formatEntryScheduleMeta(props.entry, props.now, t, timing.value));
+const expired = computed(() => isExpiredCountdown(props.entry, props.now, timing.value));
+const status = computed(() => {
+  if (!pending.value) return '';
+  if (pending.value.delivery === 'failed' || pending.value.delivery === 'needsConfirmation') {
+    return t(`reminder.delivery.${pending.value.delivery}`);
+  }
+  return t('reminder.pending');
+});
 const arcValueParts = computed(() => {
   const value = compactText.value.trim();
   const spaced = value.match(/^(\S+)\s+(.+)$/);
@@ -40,15 +58,18 @@ const arcValueParts = computed(() => {
     :class="{ compact, elapsed: entry.entryType === 'elapsed', expired }"
     type="button"
     :data-entry-id="entry.id"
-    :aria-label="`${entry.name} — ${text}`"
+    :aria-label="[entry.name, text, status].filter(Boolean).join(' · ')"
+    :aria-expanded="pending ? !!expanded : undefined"
+    :aria-controls="pending ? `featured-detail-${entry.id}` : undefined"
     :title="compact ? `${entry.name} · ${compactMeta} · ${text}` : undefined"
-    @click="$emit('edit', entry)"
+    @click="pending ? $emit('expand') : $emit('edit', entry)"
   >
     <div class="feature__copy">
       <span class="feature__eyebrow">{{ t('config.featuredLabel') }}</span>
       <strong class="feature__name">{{ entry.name }}</strong>
       <span class="feature__date">
         {{ compact ? compactMeta : fullMeta }}
+        <template v-if="status"> · {{ status }}</template>
       </span>
     </div>
     <template v-if="compact">
@@ -87,9 +108,23 @@ const arcValueParts = computed(() => {
       t('config.progressRange', { start: progress.start, end: progress.end })
     }}</span>
   </button>
+  <div v-if="pending && expanded" :id="`featured-detail-${entry.id}`" class="feature__detail">
+    <ReminderActions
+      :entry="entry"
+      :occurrence="pending"
+      :disabled="disabled"
+      @completing="$emit('completing', $event)"
+    />
+    <button class="btn" type="button" :disabled="disabled" @click="$emit('edit', entry)">
+      {{ t('config.edit') }}
+    </button>
+  </div>
 </template>
 
 <style scoped>
+.feature__detail {
+  padding: 4px 8px 8px;
+}
 .feature {
   position: relative;
   width: 100%;
