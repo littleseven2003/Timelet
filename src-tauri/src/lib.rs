@@ -1,5 +1,8 @@
 mod persistence;
+mod reminder_commands;
 pub mod reminders;
+#[cfg(any(target_os = "macos", test))]
+mod scheduler;
 mod settings;
 mod storage;
 mod tray;
@@ -31,6 +34,8 @@ pub fn run() {
             settings::init(app.handle())?;
             storage::init(app.handle())?;
             tray::init(app.handle())?;
+            #[cfg(target_os = "macos")]
+            reminder_commands::init(app.handle())?;
             settings::apply_startup_visibility(app.handle());
             Ok(())
         })
@@ -40,6 +45,16 @@ pub fn run() {
             storage::entry_delete,
             storage::entry_set_near_isle,
             storage::entry_reorder,
+            reminder_commands::reminder_snapshot,
+            reminder_commands::reminder_preview,
+            reminder_commands::reminder_permission,
+            reminder_commands::reminder_request_permission,
+            reminder_commands::reminder_complete,
+            reminder_commands::reminder_revoke,
+            reminder_commands::reminder_snooze,
+            reminder_commands::reminder_pause,
+            reminder_commands::reminder_resume,
+            reminder_commands::reminder_retry,
             settings::settings_get,
             settings::settings_set,
             tray::show_panel_menu,
@@ -48,6 +63,12 @@ pub fn run() {
             tray::open_main_window,
             tray::open_entry_editor
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .build(tauri::generate_context!())
+        .expect("error while building tauri application")
+        .run(|_app, _event| {
+            #[cfg(target_os = "macos")]
+            if let tauri::RunEvent::Exit = _event {
+                reminder_commands::stop(_app);
+            }
+        });
 }
