@@ -197,6 +197,10 @@ pub(crate) fn reminder_retry(
     expected_updated_at: String,
 ) -> Result<bool, String> {
     let changed = state.retry(&entry_id, &occurrence_id, &expected_updated_at)?;
+    #[cfg(target_os = "macos")]
+    if !changed {
+        native::wake(&app);
+    }
     Ok(publish(&app, changed, None))
 }
 

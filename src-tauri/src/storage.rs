@@ -502,8 +502,7 @@ impl Store {
         Ok(true)
     }
 
-    // 只允许用户对明确失败的待处理记录手动重试；需要确认的提交可能已进入系统，
-    // 必须走核对流程，不能因为一次点击就再次投递。
+    // 明确失败的待处理记录可重新投递；待确认记录只触发系统核对。
     fn retry(
         &mut self,
         entry_id: &str,
@@ -514,6 +513,10 @@ impl Store {
         let occurrence = &mut self.reminder_state.occurrences[index];
         if occurrence.status != OccurrenceStatus::Pending {
             return Err("已完成的提醒不能重试".into());
+        }
+        if occurrence.delivery == crate::reminders::DeliveryStatus::NeedsConfirmation {
+            // 保持原请求标识，交由调度器重新检查系统记录。
+            return Ok(false);
         }
         if occurrence.delivery != crate::reminders::DeliveryStatus::Failed {
             return Err("只有明确失败的提醒可以重试".into());
@@ -1848,7 +1851,7 @@ mod tests {
         assert!(store.retry("r", &occurrence_id, "u1").is_err());
 
         store.reminder_state.occurrences[0].delivery = DeliveryStatus::NeedsConfirmation;
-        assert!(store.retry("r", &occurrence_id, "u1").is_err());
+        assert!(!store.retry("r", &occurrence_id, "u1").unwrap());
         assert_eq!(
             store.reminder_state.occurrences[0].delivery,
             DeliveryStatus::NeedsConfirmation
@@ -1907,7 +1910,8 @@ mod tests {
             })
             .unwrap();
         let uncertain = fs::read(&path).unwrap();
-        assert!(store.retry("r", &occurrence_id, "u1").is_err());
+        assert!(store.retry("r", &occurrence_id, "stale").is_err());
+        assert!(!store.retry("r", &occurrence_id, "u1").unwrap());
         assert_eq!(fs::read(&path).unwrap(), uncertain);
 
         store
