@@ -1,39 +1,69 @@
-# 本文档不纳入版本管理
+# 本地协作说明
 AGENTS.md
 
 # 依赖
 node_modules/
-src-tauri/target/
+/.pnpm-store/
 
-# 构建产物
-dist/
-dist-ssr/
-
-# Tauri 生成文件
-src-tauri/gen/schemas/
+# 前端构建产物（Cargo 与 Tauri 生成目录由 src-tauri/.gitignore 管理）
+/dist/
+/dist-ssr/
+*.tsbuildinfo
 
 # 日志
-logs/
+/logs/
 *.log
-npm-debug.log*
-yarn-debug.log*
-yarn-error.log*
-pnpm-debug.log*
+npm-debug.log.*
+yarn-debug.log.*
+yarn-error.log.*
+pnpm-debug.log.*
 
 # 环境与本地配置
 .env
 .env.*
+!.env.example
+.envrc
 *.local
-temp/
+
+# 本地测试与手动验收产物
+/temp/
+/coverage/
+/test-results/
+/playwright-report/
+/playwright/.cache/
+
+# 误放在仓库根目录的 Timelet 运行数据及其副本
+/entries.json
+/entries.json.bak
+/entries.json.tmp
+/entries.json.bak.tmp
+/settings.json
+/settings.json.bak
+/settings.json.tmp
+/settings.json.bak.tmp
+/window-state.json
+/window-state.json.tmp
+
+# 签名、证书与私钥（凭据放在仓库外）
+*.p12
+*.pfx
+*.key
+*.pem
+*.p8
+*.jks
+*.keystore
+*.mobileprovision
+*.provisionprofile
 
 # 编辑器与系统文件
 .DS_Store
 Thumbs.db
+Desktop.ini
 .idea/
-.vscode/*
-!.vscode/extensions.json
+/.vscode/*
+!/.vscode/extensions.json
+.vs/
 *.suo
-*.ntvs*
-*.njsproj
-*.sln
-*.sw?
+*.swp
+*.swo
+.*.sw[a-n]
