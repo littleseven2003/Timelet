@@ -34,6 +34,9 @@ export interface Occurrence {
   status: OccurrenceStatus;
   delivery: DeliveryStatus;
   lastError: string | null;
+  localDate?: string;
+  submissionId?: string;
+  deliverySuppressed?: boolean;
 }
 
 /** 提醒运行状态，与 Rust ReminderState 一致；可选时间缺失时序列化为 null */
