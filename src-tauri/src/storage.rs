@@ -1,5 +1,7 @@
 use crate::persistence::{DataFile, Document};
-use crate::reminders::{NotificationRule, Occurrence, OccurrenceStatus, ReminderState};
+#[cfg(test)]
+use crate::reminders::Occurrence;
+use crate::reminders::{NotificationRule, OccurrenceStatus, ReminderState};
 
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
@@ -337,6 +339,14 @@ impl Store {
                         return Err("提醒计划已变化，请生成新的通知规则修订后再保存".into());
                     }
                 }
+                if existing.archived == Some(true) && entry.archived != Some(true) {
+                    if let Some(rule) = &mut entry.notification {
+                        // 归档时已清除旧发生记录，恢复后从新的启用时间开始计算。
+                        let restored_at = Utc::now();
+                        rule.enabled_at = rule.enabled_at.max(restored_at);
+                        rule.revision = format!("restored@{}", restored_at.to_rfc3339());
+                    }
+                }
                 // 前端时钟可能在同一毫秒内生成相同值，已接受的编辑仍须推进冲突令牌。
                 if entry != *existing && entry.updated_at == existing.updated_at {
                     entry.updated_at = Utc::now().to_rfc3339();
@@ -444,6 +454,8 @@ impl Store {
         }
         occurrence.status = OccurrenceStatus::Completed;
         // 保留投递状态：完成是用户处理结果，不能制造“未提交”而触发重发。
+        // 尚未提交的记录只标记禁用投递，不虚构 Submitted 结果；撤销后也不会自动补发。
+        occurrence.delivery_suppressed = true;
         Ok(true)
     }
 
@@ -484,9 +496,131 @@ impl Store {
         occurrence.effective_at = until;
         occurrence.delivery = crate::reminders::DeliveryStatus::Pending;
         occurrence.last_error = None;
+        // 稍后是一次新的投递意图：解除完成留下的抑制，旧提交标识不再代表本次投递。
+        occurrence.delivery_suppressed = false;
+        occurrence.submission_id = None;
         Ok(true)
     }
 
+    // 只允许用户对明确失败的待处理记录手动重试；需要确认的提交可能已进入系统，
+    // 必须走核对流程，不能因为一次点击就再次投递。
+    fn retry(
+        &mut self,
+        entry_id: &str,
+        occurrence_id: &str,
+        expected_updated_at: &str,
+    ) -> Result<bool, String> {
+        let index = self.matching_occurrence(entry_id, occurrence_id, expected_updated_at)?;
+        let occurrence = &mut self.reminder_state.occurrences[index];
+        if occurrence.status != OccurrenceStatus::Pending {
+            return Err("已完成的提醒不能重试".into());
+        }
+        if occurrence.delivery != crate::reminders::DeliveryStatus::Failed {
+            return Err("只有明确失败的提醒可以重试".into());
+        }
+        occurrence.delivery = crate::reminders::DeliveryStatus::Pending;
+        occurrence.last_error = None;
+        // 主动重试是一次新的投递意图，必须解除完成留下的抑制。
+        occurrence.delivery_suppressed = false;
+        occurrence.submission_id = None;
+        Ok(true)
+    }
+
+    #[cfg(test)]
+    fn native_action(
+        &mut self,
+        entry_id: &str,
+        occurrence_id: &str,
+        revision: &str,
+        action: NativeAction,
+    ) -> Result<bool, String> {
+        self.native_request(entry_id, occurrence_id, revision, occurrence_id, action)
+    }
+
+    // 同锁校验当前规则与原生请求。稍后后的新请求沿用发生 ID，但旧请求不能操作它。
+    #[cfg(any(target_os = "macos", test))]
+    fn native_request(
+        &mut self,
+        entry_id: &str,
+        occurrence_id: &str,
+        revision: &str,
+        request_id: &str,
+        action: NativeAction,
+    ) -> Result<bool, String> {
+        let (index, entry_updated_at) =
+            self.validated_occurrence(entry_id, occurrence_id, revision)?;
+        let occurrence = &self.reminder_state.occurrences[index];
+        if occurrence.delivery_suppressed {
+            return Err("提醒已完成或已取消投递，旧通知动作已失效".into());
+        }
+        let current_request = occurrence.submission_id.as_deref().unwrap_or(occurrence_id);
+        if current_request != request_id
+            || current_request.starts_with(crate::reminders::SUMMARY_PREFIX)
+        {
+            return Ok(false);
+        }
+        let actionable = occurrence.status == OccurrenceStatus::Pending
+            && matches!(
+                &occurrence.delivery,
+                crate::reminders::DeliveryStatus::Submitted
+                    | crate::reminders::DeliveryStatus::Submitting
+            );
+        match action {
+            // 打开只恢复界面，不改写提醒记录，因此不产生落盘。
+            NativeAction::Open => Ok(actionable),
+            // 已完成、尚未提交或投递失败的记录收到原生动作时只视为无效，
+            // 返回 false 而不是报错，避免系统重复回调被误判为数据损坏。
+            NativeAction::Complete if !actionable => Ok(false),
+            NativeAction::Complete => self.complete(entry_id, occurrence_id, &entry_updated_at),
+            NativeAction::Snooze(_) if !actionable => Ok(false),
+            NativeAction::Snooze(until) => {
+                self.snooze(entry_id, occurrence_id, until, &entry_updated_at)
+            }
+        }
+    }
+
+    #[cfg(any(target_os = "macos", test))]
+    fn validated_occurrence(
+        &self,
+        entry_id: &str,
+        occurrence_id: &str,
+        revision: &str,
+    ) -> Result<(usize, String), String> {
+        let entry = self
+            .entries
+            .iter()
+            .find(|entry| entry.id == entry_id)
+            .ok_or_else(|| "条目已被删除，提醒动作已取消".to_string())?;
+        if entry.archived == Some(true) {
+            return Err("条目已归档，提醒动作已取消".into());
+        }
+        let rule = entry
+            .notification
+            .as_ref()
+            .ok_or_else(|| "条目已停用提醒，提醒动作已取消".to_string())?;
+        if rule.revision != revision {
+            return Err("通知规则已更新，旧提醒动作已失效".into());
+        }
+        let index = self
+            .reminder_state
+            .occurrences
+            .iter()
+            .position(|occurrence| occurrence.id == occurrence_id)
+            .ok_or_else(|| "提醒发生记录不存在或已被清理".to_string())?;
+        let occurrence = &self.reminder_state.occurrences[index];
+        if occurrence.entry_id != entry_id {
+            return Err("提醒发生记录与条目不一致".into());
+        }
+        if occurrence.revision != revision {
+            return Err("通知规则已更新，旧提醒动作已失效".into());
+        }
+        if occurrence.planned_at < rule.enabled_at {
+            return Err("提醒发生时间早于通知启用时间，旧动作已失效".into());
+        }
+        Ok((index, entry.updated_at.clone()))
+    }
+
+    #[cfg(test)]
     fn record_occurrence(&mut self, occurrence: Occurrence) -> Result<bool, String> {
         occurrence.validate()?;
         if self
@@ -547,20 +681,32 @@ impl Store {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct EntrySnapshot {
-    entries: Vec<Entry>,
-    near_isle_entry_id: Option<String>,
-    reminder_state: ReminderState,
+    pub(crate) entries: Vec<Entry>,
+    pub(crate) near_isle_entry_id: Option<String>,
+    pub(crate) reminder_state: ReminderState,
 }
 
 pub struct EntryStore(DataFile<Store>);
 
-// P2-C 会直接调用这些事务原语；当前阶段尚未接入调度或命令，因此允许暂未使用。
-#[allow(dead_code)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg(any(target_os = "macos", test))]
+pub(crate) enum NativeAction {
+    Open,
+    Complete,
+    Snooze(DateTime<Utc>),
+}
+
 impl EntryStore {
+    pub(crate) fn new(path: std::path::PathBuf) -> Self {
+        Self(DataFile::new(path))
+    }
+
     pub fn list(&self) -> Result<EntrySnapshot, String> {
         self.0.read().map(|store| store.snapshot())
     }
+}
 
+impl EntryStore {
     // 下列原语都通过 change_if 在同一文件锁内完成读取、校验与写盘，
     // P2-C 的调度和通知回调可以直接调用，不需要先读后写造成竞态。
     pub fn complete(
@@ -594,6 +740,64 @@ impl EntryStore {
             .change_if(|store| store.snooze(entry_id, occurrence_id, until, expected_updated_at))
     }
 
+    // 失败重试仍要求界面的乐观锁令牌，避免用户在刷新前重试已经变化的记录。
+    pub fn retry(
+        &self,
+        entry_id: &str,
+        occurrence_id: &str,
+        expected_updated_at: &str,
+    ) -> Result<bool, String> {
+        self.0
+            .change_if(|store| store.retry(entry_id, occurrence_id, expected_updated_at))
+    }
+
+    #[cfg(test)]
+    pub(crate) fn native_action(
+        &self,
+        entry_id: &str,
+        occurrence_id: &str,
+        revision: &str,
+        action: NativeAction,
+    ) -> Result<bool, String> {
+        self.native_request(entry_id, occurrence_id, revision, occurrence_id, action)
+    }
+
+    // 原生通知没有界面快照令牌，使用当前规则修订和该次系统请求校验。
+    #[cfg(any(target_os = "macos", test))]
+    pub(crate) fn native_request(
+        &self,
+        entry_id: &str,
+        occurrence_id: &str,
+        revision: &str,
+        request_id: &str,
+        action: NativeAction,
+    ) -> Result<bool, String> {
+        let opens_window = action == NativeAction::Open;
+        let mut accepted = false;
+        self.0.change_if(|store| {
+            accepted =
+                store.native_request(entry_id, occurrence_id, revision, request_id, action)?;
+            Ok(accepted && !opens_window)
+        })?;
+        Ok(accepted)
+    }
+
+    // 调度器在一把锁内读取条目与提醒状态，并通过 false 表示本次计算无需落盘。
+    #[cfg(any(target_os = "macos", test))]
+    pub(crate) fn transact_reminders<R>(
+        &self,
+        action: impl FnOnce(&[Entry], &mut ReminderState) -> Result<(R, bool), String>,
+    ) -> Result<R, String> {
+        let mut result = None;
+        self.0.change_if(|store| {
+            let (value, changed) = action(&store.entries, &mut store.reminder_state)?;
+            result = Some(value);
+            Ok(changed)
+        })?;
+        result.ok_or_else(|| "提醒事务未返回结果".to_string())
+    }
+
+    #[cfg(test)]
     pub fn record_occurrence(&self, occurrence: Occurrence) -> Result<bool, String> {
         self.0
             .change_if(|store| store.record_occurrence(occurrence))
@@ -610,7 +814,7 @@ impl EntryStore {
 
 pub fn init(app: &AppHandle) -> tauri::Result<()> {
     let path = app.path().app_data_dir()?.join(ENTRIES_FILE);
-    app.manage(EntryStore(DataFile::new(path)));
+    app.manage(EntryStore::new(path));
     Ok(())
 }
 
@@ -755,6 +959,17 @@ mod tests {
         };
         assert!(store.record_occurrence(occurrence).unwrap());
         store
+    }
+
+    fn mark_submitted(store: &mut Store, occurrence_id: &str) {
+        let occurrence = store
+            .reminder_state
+            .occurrences
+            .iter_mut()
+            .find(|occurrence| occurrence.id == occurrence_id)
+            .unwrap();
+        occurrence.delivery = DeliveryStatus::Submitted;
+        occurrence.submission_id = Some(occurrence_id.to_string());
     }
 
     struct Fixture(std::path::PathBuf);
@@ -1089,6 +1304,9 @@ mod tests {
         restored.updated_at = "u3".into();
         store.upsert(restored, Some("u2"), None).unwrap();
         assert!(store.reminder_state.occurrences.is_empty());
+        let rule = store.entries[0].notification.as_ref().unwrap();
+        assert_ne!(rule.revision, "rev-1");
+        assert!(rule.enabled_at >= instant("2026-10-19T00:00:00Z"));
 
         store
             .reminder_state
@@ -1296,5 +1514,418 @@ mod tests {
         store.upsert(archived, Some("b"), None).unwrap();
         assert_eq!(store.near_isle_entry_id, None);
         assert!(store.set_near_isle(Some("missing".into())).is_err());
+    }
+
+    #[test]
+    fn reminder_transactions_only_write_when_changed() {
+        let fixture = Fixture::new();
+        fixture
+            .file()
+            .change(|store| {
+                store.entries.push(reminder_entry());
+                Ok(())
+            })
+            .unwrap();
+        let path = fixture.path(ENTRIES_FILE);
+        let store = EntryStore::new(path.clone());
+        let before = fs::read(&path).unwrap();
+
+        let record = occurrence("r", "rev-1", "2026-10-20T09:00:00Z");
+        let result = store
+            .transact_reminders(|entries, state| {
+                assert_eq!(entries.len(), 1);
+                state.occurrences.push(record);
+                Ok(("未变更", false))
+            })
+            .unwrap();
+        assert_eq!(result, "未变更");
+        assert_eq!(fs::read(&path).unwrap(), before);
+        assert!(store.list().unwrap().reminder_state.occurrences.is_empty());
+
+        let record = occurrence("r", "rev-1", "2026-10-20T09:00:00Z");
+        let count = store
+            .transact_reminders(|entries, state| {
+                assert_eq!(entries.len(), 1);
+                state.occurrences.push(record);
+                Ok((state.occurrences.len(), true))
+            })
+            .unwrap();
+        assert_eq!(count, 1);
+        assert_eq!(store.list().unwrap().reminder_state.occurrences.len(), 1);
+
+        let before = fs::read(&path).unwrap();
+        let error = store
+            .transact_reminders::<usize>(|_, state| {
+                state.occurrences.clear();
+                Err("模拟失败".into())
+            })
+            .unwrap_err();
+        assert_eq!(error, "模拟失败");
+        assert_eq!(fs::read(&path).unwrap(), before);
+        assert_eq!(store.list().unwrap().reminder_state.occurrences.len(), 1);
+    }
+
+    #[test]
+    fn native_callbacks_revalidate_stale_revision_cross_entry_and_reloaded_state() {
+        let fixture = Fixture::new();
+        let mut other = reminder_entry();
+        other.id = "other".into();
+        other.name = "另一条".into();
+        other.notification.as_mut().unwrap().revision = "rev-o".into();
+        fixture
+            .file()
+            .change(|store| {
+                store.entries.push(reminder_entry());
+                store.entries.push(other);
+                Ok(())
+            })
+            .unwrap();
+        let path = fixture.path(ENTRIES_FILE);
+        let store = EntryStore::new(path.clone());
+        let own = occurrence("r", "rev-1", "2026-10-20T09:00:00Z");
+        let foreign = occurrence("other", "rev-o", "2026-10-20T10:00:00Z");
+        assert!(store.record_occurrence(own.clone()).unwrap());
+        assert!(store.record_occurrence(foreign.clone()).unwrap());
+        store
+            .transact_reminders(|_, state| {
+                let target = state
+                    .occurrences
+                    .iter_mut()
+                    .find(|occurrence| occurrence.id == own.id)
+                    .unwrap();
+                target.delivery = DeliveryStatus::Submitted;
+                target.submission_id = Some(target.id.clone());
+                Ok(((), true))
+            })
+            .unwrap();
+
+        assert!(store
+            .native_action("r", &own.id, "rev-0", NativeAction::Complete)
+            .is_err());
+        assert!(store
+            .native_action("r", &foreign.id, "rev-o", NativeAction::Complete)
+            .is_err());
+        assert!(store
+            .native_action("other", &own.id, "rev-1", NativeAction::Complete)
+            .is_err());
+
+        // 模拟应用刷新后到达的通知回调：重新打开同一文件仍能识别当前状态。
+        drop(store);
+        let store = EntryStore::new(path);
+        assert!(store
+            .native_action("r", &own.id, "rev-1", NativeAction::Complete)
+            .unwrap());
+
+        // 通知发出后规则已换修订；刷新前的旧回调不能作用到新计划。
+        let mut edited = reminder_entry();
+        edited.notification.as_mut().unwrap().revision = "rev-2".into();
+        edited.updated_at = "u2".into();
+        fixture
+            .file()
+            .change(|store| store.upsert(edited, Some("u1"), None))
+            .unwrap();
+        assert!(store
+            .native_action("r", &own.id, "rev-1", NativeAction::Complete)
+            .is_err());
+    }
+
+    #[test]
+    fn native_actions_require_pending_submitted_or_submitting() {
+        let mut store = fixture_store(
+            reminder_entry(),
+            occurrence("r", "rev-1", "2026-10-20T09:00:00Z"),
+        );
+        let occurrence_id = store.reminder_state.occurrences[0].id.clone();
+        let snooze_at = instant("2026-10-20T09:10:00Z");
+
+        assert!(!store
+            .native_action("r", &occurrence_id, "rev-1", NativeAction::Complete)
+            .unwrap());
+        assert!(!store
+            .native_action("r", &occurrence_id, "rev-1", NativeAction::Open)
+            .unwrap());
+        store.reminder_state.occurrences[0].delivery = DeliveryStatus::Failed;
+        assert!(!store
+            .native_action("r", &occurrence_id, "rev-1", NativeAction::Complete)
+            .unwrap());
+        assert!(!store
+            .native_action(
+                "r",
+                &occurrence_id,
+                "rev-1",
+                NativeAction::Snooze(snooze_at),
+            )
+            .unwrap());
+        store.reminder_state.occurrences[0].delivery = DeliveryStatus::NeedsConfirmation;
+        assert!(!store
+            .native_action("r", &occurrence_id, "rev-1", NativeAction::Complete)
+            .unwrap());
+
+        // 提交结果尚未落盘时系统回调可能先到；允许这一次完成。
+        store.reminder_state.occurrences[0].delivery = DeliveryStatus::Submitting;
+        assert!(store
+            .native_action("r", &occurrence_id, "rev-1", NativeAction::Open)
+            .unwrap());
+        assert!(store
+            .native_action("r", &occurrence_id, "rev-1", NativeAction::Complete)
+            .unwrap());
+        assert_eq!(
+            store.reminder_state.occurrences[0].status,
+            OccurrenceStatus::Completed
+        );
+        assert!(store.reminder_state.occurrences[0].delivery_suppressed);
+
+        // 已完成但缺少抑制标记的历史记录收到重复动作只返回 false。
+        store.reminder_state.occurrences[0].delivery = DeliveryStatus::Submitted;
+        store.reminder_state.occurrences[0].delivery_suppressed = false;
+        assert!(!store
+            .native_action("r", &occurrence_id, "rev-1", NativeAction::Complete)
+            .unwrap());
+        assert!(!store
+            .native_action(
+                "r",
+                &occurrence_id,
+                "rev-1",
+                NativeAction::Snooze(snooze_at),
+            )
+            .unwrap());
+
+        // 有抑制标记的旧通知动作被明确拒绝，避免撤销后自动重发。
+        store.reminder_state.occurrences[0].delivery_suppressed = true;
+        assert!(store
+            .native_action("r", &occurrence_id, "rev-1", NativeAction::Complete)
+            .is_err());
+    }
+
+    #[test]
+    fn native_snooze_resets_delivery_submission_and_suppression() {
+        let mut store = fixture_store(
+            reminder_entry(),
+            occurrence("r", "rev-1", "2026-10-20T09:00:00Z"),
+        );
+        let occurrence_id = store.reminder_state.occurrences[0].id.clone();
+        mark_submitted(&mut store, &occurrence_id);
+        let until = instant("2026-10-20T09:10:00Z");
+
+        assert!(store
+            .native_action("r", &occurrence_id, "rev-1", NativeAction::Snooze(until),)
+            .unwrap());
+        let occurrence = &store.reminder_state.occurrences[0];
+        assert_eq!(occurrence.effective_at, until);
+        assert_eq!(occurrence.delivery, DeliveryStatus::Pending);
+        assert_eq!(occurrence.submission_id, None);
+        assert!(!occurrence.delivery_suppressed);
+        assert_eq!(occurrence.status, OccurrenceStatus::Pending);
+    }
+
+    #[test]
+    fn native_actions_allow_legacy_and_own_submission_but_not_summary() {
+        let mut legacy = fixture_store(
+            reminder_entry(),
+            occurrence("r", "rev-1", "2026-10-20T09:00:00Z"),
+        );
+        let legacy_id = legacy.reminder_state.occurrences[0].id.clone();
+        legacy.reminder_state.occurrences[0].delivery = DeliveryStatus::Submitted;
+        assert!(legacy
+            .native_action("r", &legacy_id, "rev-1", NativeAction::Complete)
+            .unwrap());
+
+        let mut own = fixture_store(
+            reminder_entry(),
+            occurrence("r", "rev-1", "2026-10-20T09:00:00Z"),
+        );
+        let own_id = own.reminder_state.occurrences[0].id.clone();
+        mark_submitted(&mut own, &own_id);
+        assert!(own
+            .native_action("r", &own_id, "rev-1", NativeAction::Complete)
+            .unwrap());
+
+        let mut summary = fixture_store(
+            reminder_entry(),
+            occurrence("r", "rev-1", "2026-10-20T09:00:00Z"),
+        );
+        let summary_id = summary.reminder_state.occurrences[0].id.clone();
+        summary.reminder_state.occurrences[0].delivery = DeliveryStatus::Submitted;
+        summary.reminder_state.occurrences[0].submission_id = Some("timelet:summary:stable".into());
+        assert!(!summary
+            .native_action("r", &summary_id, "rev-1", NativeAction::Complete)
+            .unwrap());
+        assert!(!summary
+            .native_action(
+                "r",
+                &summary_id,
+                "rev-1",
+                NativeAction::Snooze(instant("2026-10-20T09:10:00Z")),
+            )
+            .unwrap());
+        assert!(!summary
+            .native_action("r", &summary_id, "rev-1", NativeAction::Open)
+            .unwrap());
+        assert_eq!(
+            summary.reminder_state.occurrences[0].status,
+            OccurrenceStatus::Pending
+        );
+        assert_eq!(
+            summary.reminder_state.occurrences[0].delivery,
+            DeliveryStatus::Submitted
+        );
+    }
+
+    #[test]
+    fn snoozed_delivery_ignores_callbacks_from_its_old_system_request() {
+        let mut store = fixture_store(
+            reminder_entry(),
+            occurrence("r", "rev-1", "2026-10-20T09:00:00Z"),
+        );
+        let id = store.reminder_state.occurrences[0].id.clone();
+        let until = instant("2026-10-20T09:10:00Z");
+        store.snooze("r", &id, until, "u1").unwrap();
+        let snoozed = &mut store.reminder_state.occurrences[0];
+        let request_id = snoozed.request_id();
+        snoozed.submission_id = Some(request_id.clone());
+        snoozed.delivery = DeliveryStatus::Submitted;
+        assert!(store.validate().is_ok());
+
+        assert!(!store
+            .native_action("r", &id, "rev-1", NativeAction::Complete)
+            .unwrap());
+        assert!(store
+            .native_request("r", &id, "rev-1", &request_id, NativeAction::Complete)
+            .unwrap());
+    }
+
+    #[test]
+    fn complete_suppresses_unsubmitted_delivery_until_new_intent() {
+        let mut store = fixture_store(
+            reminder_entry(),
+            occurrence("r", "rev-1", "2026-10-20T09:00:00Z"),
+        );
+        let occurrence_id = store.reminder_state.occurrences[0].id.clone();
+
+        assert!(store.complete("r", &occurrence_id, "u1").unwrap());
+        let occurrence = &store.reminder_state.occurrences[0];
+        assert_eq!(occurrence.status, OccurrenceStatus::Completed);
+        // 完成不虚构投递结果，只禁用尚未发生的投递。
+        assert_eq!(occurrence.delivery, DeliveryStatus::Pending);
+        assert!(occurrence.delivery_suppressed);
+
+        assert!(store.revoke("r", &occurrence_id, "u1").unwrap());
+        let occurrence = &store.reminder_state.occurrences[0];
+        assert_eq!(occurrence.status, OccurrenceStatus::Pending);
+        assert_eq!(occurrence.delivery, DeliveryStatus::Pending);
+        // 撤销保留抑制标记，旧提醒不会因回到待处理而自动补发。
+        assert!(occurrence.delivery_suppressed);
+        assert!(store
+            .native_action("r", &occurrence_id, "rev-1", NativeAction::Complete)
+            .is_err());
+
+        assert!(store
+            .snooze("r", &occurrence_id, instant("2026-10-20T09:10:00Z"), "u1",)
+            .unwrap());
+        let occurrence = &store.reminder_state.occurrences[0];
+        assert!(!occurrence.delivery_suppressed);
+        assert_eq!(occurrence.submission_id, None);
+    }
+
+    #[test]
+    fn retry_reopens_only_pending_failed_records() {
+        let mut store = fixture_store(
+            reminder_entry(),
+            occurrence("r", "rev-1", "2026-10-20T09:00:00Z"),
+        );
+        let occurrence_id = store.reminder_state.occurrences[0].id.clone();
+        {
+            let occurrence = &mut store.reminder_state.occurrences[0];
+            occurrence.delivery = DeliveryStatus::Failed;
+            occurrence.last_error = Some("系统拒绝".into());
+            occurrence.delivery_suppressed = true;
+        }
+        assert!(store.retry("r", &occurrence_id, "u1").unwrap());
+        let occurrence = &store.reminder_state.occurrences[0];
+        assert_eq!(occurrence.delivery, DeliveryStatus::Pending);
+        assert_eq!(occurrence.last_error, None);
+        assert!(!occurrence.delivery_suppressed);
+        assert!(store.retry("r", &occurrence_id, "u1").is_err());
+
+        store.reminder_state.occurrences[0].delivery = DeliveryStatus::NeedsConfirmation;
+        assert!(store.retry("r", &occurrence_id, "u1").is_err());
+        assert_eq!(
+            store.reminder_state.occurrences[0].delivery,
+            DeliveryStatus::NeedsConfirmation
+        );
+
+        store.reminder_state.occurrences[0].status = OccurrenceStatus::Completed;
+        store.reminder_state.occurrences[0].delivery = DeliveryStatus::Failed;
+        assert!(store.retry("r", &occurrence_id, "u1").is_err());
+        assert_eq!(
+            store.reminder_state.occurrences[0].status,
+            OccurrenceStatus::Completed
+        );
+    }
+
+    #[test]
+    fn entry_store_retry_keeps_optimistic_lock_and_writes_only_on_success() {
+        let fixture = Fixture::new();
+        fixture
+            .file()
+            .change(|store| {
+                store.entries.push(reminder_entry());
+                Ok(())
+            })
+            .unwrap();
+        let path = fixture.path(ENTRIES_FILE);
+        let store = EntryStore::new(path.clone());
+        let record = occurrence("r", "rev-1", "2026-10-20T09:00:00Z");
+        let occurrence_id = record.id.clone();
+        assert!(store.record_occurrence(record).unwrap());
+        store
+            .transact_reminders(|_, state| {
+                let occurrence = state
+                    .occurrences
+                    .iter_mut()
+                    .find(|occurrence| occurrence.id == occurrence_id)
+                    .unwrap();
+                occurrence.delivery = DeliveryStatus::Failed;
+                occurrence.last_error = Some("失败".into());
+                Ok(((), true))
+            })
+            .unwrap();
+
+        let failed = fs::read(&path).unwrap();
+        assert!(store.retry("r", &occurrence_id, "stale").is_err());
+        assert_eq!(fs::read(&path).unwrap(), failed);
+
+        store
+            .transact_reminders(|_, state| {
+                let occurrence = state
+                    .occurrences
+                    .iter_mut()
+                    .find(|occurrence| occurrence.id == occurrence_id)
+                    .unwrap();
+                occurrence.delivery = DeliveryStatus::NeedsConfirmation;
+                Ok(((), true))
+            })
+            .unwrap();
+        let uncertain = fs::read(&path).unwrap();
+        assert!(store.retry("r", &occurrence_id, "u1").is_err());
+        assert_eq!(fs::read(&path).unwrap(), uncertain);
+
+        store
+            .transact_reminders(|_, state| {
+                let occurrence = state
+                    .occurrences
+                    .iter_mut()
+                    .find(|occurrence| occurrence.id == occurrence_id)
+                    .unwrap();
+                occurrence.delivery = DeliveryStatus::Failed;
+                Ok(((), true))
+            })
+            .unwrap();
+        assert!(store.retry("r", &occurrence_id, "u1").unwrap());
+        let snapshot = store.list().unwrap();
+        assert_eq!(
+            snapshot.reminder_state.occurrences[0].delivery,
+            DeliveryStatus::Pending
+        );
     }
 }

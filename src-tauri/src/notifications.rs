@@ -5,12 +5,14 @@ use objc2::{
     define_class, msg_send, rc::Retained, runtime::ProtocolObject, AnyThread, DefinedClass,
 };
 use objc2_foundation::{
-    ns_string, NSArray, NSDictionary, NSError, NSObject, NSObjectProtocol, NSSet, NSString,
+    ns_string, NSArray, NSBundle, NSDictionary, NSError, NSObject, NSObjectProtocol, NSSet,
+    NSString,
 };
 use objc2_user_notifications::*;
 use serde::Serialize;
 
 const CATEGORY: &str = "timelet.reminder";
+const SUMMARY_CATEGORY: &str = "timelet.reminder-summary";
 const COMPLETE: &str = "timelet.complete";
 const SNOOZE: &str = "timelet.snooze";
 
@@ -18,6 +20,7 @@ const SNOOZE: &str = "timelet.snooze";
 #[serde(rename_all = "camelCase")]
 pub enum NotificationAction {
     Open,
+    OpenSummary,
     Complete,
     Snooze,
 }
@@ -25,6 +28,7 @@ pub enum NotificationAction {
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct NotificationResponse {
+    pub request_id: String,
     pub occurrence_id: String,
     pub entry_id: String,
     pub revision: String,
@@ -97,6 +101,10 @@ thread_local! {
     static DELEGATE: RefCell<Option<Retained<NotificationDelegate>>> = const { RefCell::new(None) };
 }
 
+pub(crate) fn available() -> bool {
+    NSBundle::mainBundle().bundleIdentifier().is_some()
+}
+
 /// 启动时注册动作，不触发通知授权；须由主线程调用一次。
 pub fn init(handler: impl Fn(NotificationResponse) + Send + Sync + 'static) -> Result<(), String> {
     if objc2_foundation::MainThreadMarker::new().is_none() {
@@ -128,7 +136,15 @@ pub fn init(handler: impl Fn(NotificationResponse) + Send + Sync + 'static) -> R
                 &NSArray::<NSString>::new(),
                 UNNotificationCategoryOptions::empty(),
             );
-        center.setNotificationCategories(&NSSet::from_retained_slice(&[category]));
+        let summary_category =
+            UNNotificationCategory::categoryWithIdentifier_actions_intentIdentifiers_options(
+                &NSString::from_str(SUMMARY_CATEGORY),
+                &NSArray::<UNNotificationAction>::new(),
+                &NSArray::<NSString>::new(),
+                UNNotificationCategoryOptions::empty(),
+            );
+        center
+            .setNotificationCategories(&NSSet::from_retained_slice(&[category, summary_category]));
         center.setDelegate(Some(ProtocolObject::from_ref(&*delegate)));
         *slot = Some(delegate);
         Ok(())
@@ -174,7 +190,53 @@ pub fn send(
     notification: ReminderNotification,
     callback: impl Fn(Result<(), String>) + Send + Sync + 'static,
 ) -> Result<(), String> {
+    send_request(notification.occurrence_id.clone(), notification, callback)
+}
+
+pub(crate) fn send_request(
+    request_id: String,
+    notification: ReminderNotification,
+    callback: impl Fn(Result<(), String>) + Send + Sync + 'static,
+) -> Result<(), String> {
     validate(&notification)?;
+    submit_content(
+        request_id,
+        notification.title,
+        notification.body,
+        CATEGORY,
+        Some((
+            notification.occurrence_id,
+            notification.entry_id,
+            notification.revision,
+        )),
+        callback,
+    );
+    Ok(())
+}
+
+pub(crate) fn send_summary(
+    id: String,
+    count: usize,
+    callback: impl Fn(Result<(), String>) + Send + Sync + 'static,
+) {
+    submit_content(
+        id,
+        "待处理提醒".into(),
+        format!("有 {count} 条提醒待处理，点击查看。"),
+        SUMMARY_CATEGORY,
+        None,
+        callback,
+    );
+}
+
+fn submit_content(
+    id: String,
+    title: String,
+    body: String,
+    category: &'static str,
+    payload: Option<(String, String, String)>,
+    callback: impl Fn(Result<(), String>) + Send + Sync + 'static,
+) {
     let callback = Arc::new(callback);
     permission(move |permission| {
         if !matches!(
@@ -185,21 +247,28 @@ pub fn send(
             return;
         }
         let content = UNMutableNotificationContent::new();
-        content.setTitle(&NSString::from_str(&notification.title));
-        content.setBody(&NSString::from_str(&notification.body));
-        content.setCategoryIdentifier(&NSString::from_str(CATEGORY));
-        let keys = [ns_string!("entryId"), ns_string!("revision")];
-        let values = [
-            NSString::from_str(&notification.entry_id),
-            NSString::from_str(&notification.revision),
-        ];
-        let info = NSDictionary::from_slices(&keys, &[&*values[0], &*values[1]]);
-        // 字典键和值均为 NSString，可安全桥接为通知 userInfo。
-        unsafe {
-            content.setUserInfo(info.cast_unchecked());
+        content.setTitle(&NSString::from_str(&title));
+        content.setBody(&NSString::from_str(&body));
+        content.setCategoryIdentifier(&NSString::from_str(category));
+        if let Some((occurrence_id, entry_id, revision)) = &payload {
+            let keys = [
+                ns_string!("occurrenceId"),
+                ns_string!("entryId"),
+                ns_string!("revision"),
+            ];
+            let values = [
+                NSString::from_str(occurrence_id),
+                NSString::from_str(entry_id),
+                NSString::from_str(revision),
+            ];
+            let info = NSDictionary::from_slices(&keys, &[&*values[0], &*values[1], &*values[2]]);
+            // 字典键和值均为 NSString，可安全桥接为通知 userInfo。
+            unsafe {
+                content.setUserInfo(info.cast_unchecked());
+            }
         }
         let request = UNNotificationRequest::requestWithIdentifier_content_trigger(
-            &NSString::from_str(&notification.occurrence_id),
+            &NSString::from_str(&id),
             &content,
             None,
         );
@@ -208,7 +277,6 @@ pub fn send(
         UNUserNotificationCenter::currentNotificationCenter()
             .addNotificationRequest_withCompletionHandler(&request, Some(&block));
     });
-    Ok(())
 }
 
 pub fn remove(occurrence_ids: &[String]) {
@@ -287,15 +355,28 @@ fn decode_request(
     identifier: &str,
 ) -> Option<NotificationResponse> {
     let content = request.content();
-    if content.categoryIdentifier().to_string() != CATEGORY {
+    let category = content.categoryIdentifier().to_string();
+    let default_action = unsafe { UNNotificationDefaultActionIdentifier }.to_string();
+    let request_id = request.identifier().to_string();
+    if category == SUMMARY_CATEGORY
+        && identifier == default_action
+        && request_id.starts_with(crate::reminders::SUMMARY_PREFIX)
+    {
+        return Some(NotificationResponse {
+            occurrence_id: request_id.clone(),
+            request_id,
+            entry_id: String::new(),
+            revision: String::new(),
+            action: NotificationAction::OpenSummary,
+        });
+    }
+    if category != CATEGORY {
         return None;
     }
     let action = match identifier {
         COMPLETE => NotificationAction::Complete,
         SNOOZE => NotificationAction::Snooze,
-        value if value == unsafe { UNNotificationDefaultActionIdentifier }.to_string() => {
-            NotificationAction::Open
-        }
+        value if value == default_action => NotificationAction::Open,
         _ => return None,
     };
     let info = content.userInfo();
@@ -306,7 +387,10 @@ fn decode_request(
     };
     let entry_id = value("entryId")?;
     let revision = value("revision")?;
-    let occurrence_id = request.identifier().to_string();
+    let occurrence_id = match info.objectForKey(ns_string!("occurrenceId")) {
+        Some(value) => value.downcast::<NSString>().ok()?.to_string(),
+        None => request_id.clone(),
+    };
     if [entry_id.as_str(), revision.as_str(), occurrence_id.as_str()]
         .iter()
         .any(|s| s.trim().is_empty())
@@ -314,6 +398,7 @@ fn decode_request(
         return None;
     }
     Some(NotificationResponse {
+        request_id,
         occurrence_id,
         entry_id,
         revision,
@@ -361,6 +446,7 @@ mod tests {
             assert_eq!(
                 decode_request(&request, identifier),
                 Some(NotificationResponse {
+                    request_id: "occurrence-1".into(),
                     occurrence_id: "occurrence-1".into(),
                     entry_id: "entry-1".into(),
                     revision: "revision-1".into(),
@@ -387,5 +473,25 @@ mod tests {
         ] {
             assert!(decode_request(&request, COMPLETE).is_none());
         }
+    }
+
+    #[test]
+    fn summary_handles_only_the_default_open_action() {
+        let content = UNMutableNotificationContent::new();
+        content.setCategoryIdentifier(&NSString::from_str(SUMMARY_CATEGORY));
+        let id = format!("{}timelet:test", crate::reminders::SUMMARY_PREFIX);
+        let request = UNNotificationRequest::requestWithIdentifier_content_trigger(
+            &NSString::from_str(&id),
+            &content,
+            None,
+        );
+        let open = unsafe { UNNotificationDefaultActionIdentifier }.to_string();
+        assert_eq!(
+            decode_request(&request, &open)
+                .map(|response| (response.occurrence_id, response.action)),
+            Some((id, NotificationAction::OpenSummary))
+        );
+        assert!(decode_request(&request, COMPLETE).is_none());
+        assert!(decode_request(&request, SNOOZE).is_none());
     }
 }

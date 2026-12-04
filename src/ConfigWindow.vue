@@ -351,14 +351,18 @@ function keydown(event: KeyboardEvent) {
   }
 }
 
-type PendingAction = { kind: 'create' } | { kind: 'edit'; id: string } | { kind: 'list' };
+type PendingAction =
+  | { kind: 'create' }
+  | { kind: 'edit'; id: string }
+  | { kind: 'list' }
+  | { kind: 'reminders' };
 let stopAction: UnlistenFn | undefined, stopClose: UnlistenFn | undefined;
 let disposed = false;
 async function consumePending() {
   await run(async () => {
     const action = await invoke<PendingAction | null>('take_pending_action');
     if (!action) return;
-    if (action.kind === 'list') {
+    if (action.kind === 'list' || action.kind === 'reminders') {
       if (dirty.value || orderDraft.value) {
         message.value = t('config.draftKept');
         return;

@@ -92,8 +92,12 @@ fn watch_panel_menu_events(app: &AppHandle) {
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum EntryAction {
     List,
+    #[cfg(target_os = "macos")]
+    Reminders,
     Create,
-    Edit { id: String },
+    Edit {
+        id: String,
+    },
 }
 
 #[derive(Default)]
@@ -106,6 +110,11 @@ struct MainWindowOpenLock(Mutex<()>);
 // 打开（或聚焦已存在的）主界面；带 entry_id 时进入该条目的编辑态
 pub fn open_main(app: &AppHandle, entry_id: Option<String>) {
     open_main_with(app, entry_id.map(|id| EntryAction::Edit { id }));
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) fn open_reminders(app: &AppHandle) {
+    open_main_with(app, Some(EntryAction::Reminders));
 }
 
 fn open_main_with(app: &AppHandle, action: Option<EntryAction>) {
