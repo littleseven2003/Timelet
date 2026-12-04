@@ -16,11 +16,7 @@ export interface NotificationRule {
 export type OccurrenceStatus = 'pending' | 'completed';
 
 export type DeliveryStatus =
-  | 'pending'
-  | 'submitting'
-  | 'submitted'
-  | 'failed'
-  | 'needsConfirmation';
+  'pending' | 'submitting' | 'submitted' | 'failed' | 'needsConfirmation';
 
 /** 单次提醒发生记录，与 Rust Occurrence 的 camelCase 序列化一致 */
 export interface Occurrence {
@@ -44,6 +40,28 @@ export interface ReminderState {
   /** UTC 时间（RFC 3339），null 表示未暂停 */
   pausedUntil: string | null;
   occurrences: Occurrence[];
+}
+
+export interface ScheduledTime {
+  localDate: string;
+  plannedAt: string;
+}
+
+export interface ReminderSchedule {
+  next: ScheduledTime | null;
+  latest: ScheduledTime | null;
+}
+
+export interface ReminderSnapshot {
+  reminderState: ReminderState;
+  schedules: { entryId: string; schedule: ReminderSchedule }[];
+}
+
+export interface ReminderPermission {
+  authorization:
+    'notDetermined' | 'denied' | 'authorized' | 'provisional' | 'unknown' | 'unsupported';
+  alertsEnabled: boolean;
+  notificationCenterEnabled: boolean;
 }
 
 export interface Entry {

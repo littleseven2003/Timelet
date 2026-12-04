@@ -49,6 +49,7 @@ pub fn run() {
             reminder_commands::reminder_preview,
             reminder_commands::reminder_permission,
             reminder_commands::reminder_request_permission,
+            reminder_commands::reminder_open_settings,
             reminder_commands::reminder_complete,
             reminder_commands::reminder_revoke,
             reminder_commands::reminder_snooze,

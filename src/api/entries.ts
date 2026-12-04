@@ -1,5 +1,11 @@
 import { invoke } from '@tauri-apps/api/core';
-import type { Entry, ReminderState } from '../types/entry';
+import type {
+  Entry,
+  ReminderPermission,
+  ReminderSchedule,
+  ReminderSnapshot,
+  ReminderState,
+} from '../types/entry';
 
 export interface EntrySnapshot {
   entries: Entry[];
@@ -22,3 +28,30 @@ export const setNearIsleEntry = (id?: string) =>
 /** 按给定顺序写入手动排序 */
 export const reorderEntries = (ids: string[], reset = false) =>
   invoke<void>('entry_reorder', { ids, reset });
+
+export const getReminderSnapshot = () => invoke<ReminderSnapshot>('reminder_snapshot');
+export const previewReminder = (entry: Entry) =>
+  invoke<ReminderSchedule | null>('reminder_preview', { entry });
+export const getReminderPermission = () => invoke<ReminderPermission>('reminder_permission');
+export const requestReminderPermission = () => invoke<boolean>('reminder_request_permission');
+export const openReminderSettings = () => invoke<void>('reminder_open_settings');
+
+export type SnoozeMinutes = 5 | 10 | 30;
+export type PauseDuration = 15 | 60 | 'tomorrow';
+
+interface OccurrenceTarget {
+  entryId: string;
+  occurrenceId: string;
+  expectedUpdatedAt: string;
+}
+
+export const completeReminder = (target: OccurrenceTarget) =>
+  invoke<boolean>('reminder_complete', { ...target });
+export const revokeReminder = (target: OccurrenceTarget) =>
+  invoke<boolean>('reminder_revoke', { ...target });
+export const retryReminder = (target: OccurrenceTarget) =>
+  invoke<boolean>('reminder_retry', { ...target });
+export const snoozeReminder = (target: OccurrenceTarget, minutes: SnoozeMinutes) =>
+  invoke<boolean>('reminder_snooze', { ...target, minutes });
+export const pauseReminders = (until: string) => invoke<boolean>('reminder_pause', { until });
+export const resumeReminders = () => invoke<boolean>('reminder_resume');
