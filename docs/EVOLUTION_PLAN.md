@@ -1,6 +1,6 @@
 # 时屿体验升级与功能补齐计划
 
-主干基线为 `0.1.0`。M4 已以 `223ea39` 按 macOS 优先范围合入，Windows 开发、远程构建及手动验收暂缓。P2-A 已以 `7493ee0` 合入，下一阶段为 P2-B 数据与迁移。实机结果和剩余验收见 [VALIDATION.md](VALIDATION.md)。
+主干基线为 `0.1.0`。M4 已以 `223ea39` 按 macOS 优先范围合入，Windows 开发、远程构建及手动验收暂缓。P2-A（`7493ee0`）与 P2-B（`schema_version: 3` 迁移与提醒事务）均已合入主干，下一阶段为 P2-C 后台调度与动作。实机结果和剩余验收见 [VALIDATION.md](VALIDATION.md)。
 
 ## 1. 目标与范围
 
@@ -430,4 +430,8 @@ P2-A 使用 `feat/macos-notifications`，后续从主干依次开展数据、调
 
 正式应用仅编译适配模块，尚未初始化通知或增加用户侧提醒入口；示例 APP 使用独立 bundle identifier，不初始化条目/设置存储。测试包在被忽略的 `temp/TimeletNotificationCheck.app`，验证程序只记录完成/稍后回调，不进行真实条目写入或重调度。`4c37505` 将 macOS 工作流覆盖 `main`、`feat/**`、`fix/**`，Windows 作业继续跳过。
 
-本地前端 10 项、Rust 17 项（新增原生载荷与非法响应校验）、格式、Clippy 与示例编译通过。[macOS 运行 39192066009](https://github.com/littleseven2003/Timelet/actions/runs/39192066009)（`88fc7c0`）检查及 APP/DMG 打包通过，Windows 作业跳过。项目所有者操作后，独立 APP 已记录授权成功，以及 `open`、`complete`、`snooze` 三种原生动作和完整测试标识；该程序不执行真实完成写盘或稍后重调度。追加确认权限为 `authorized` 且横幅允许；通知已进入系统已投递列表，撤回后待投递与已投递列表均为空。隐藏 Dock 并隐藏窗口后，已观察到新通知的打开回调及窗口恢复，随后完成/稍后回调也均存在。权限关闭后已实测 `denied` 及发送失败提示，重新开启后恢复 `authorized` 与系统接受请求，当前设备核心原生能力验证通过。最低 macOS 12 设备与未知通知样式/专注模式组合仍留发布前验证。合并前静态检查、前端构建及业务测试通过，Rust 17 项再次通过；独立数据调试副本完成创建、编辑、近屿、归档/恢复、正常退出重启保留以及删除后重启不恢复。面板渲染、打开主窗口与失焦收起通过。临时配置显式展示面板，不冒充托盘点击验证；项目所有者已实测确认菜单栏图标的展开/收起与右键打开均正常。托盘提示和主窗口改用配置应用名，生产默认显示不变，测试副本可辨认。P2-A 当前 macOS 范围验收通过；[运行 39211815139](https://github.com/littleseven2003/Timelet/actions/runs/39211815139)（`caafd84`）检查及 APP/DMG 打包成功，Windows 跳过。文档收尾后以 `7493ee0` 整合主干。下一阶段为 P2-B 数据与迁移，正式应用尚未启用提醒。通知回调标识与回归细节见 [P2-A 验收记录](VALIDATION.md#2026-10-19-p2-a-macos-原生通知验证)。
+本地前端 10 项、Rust 17 项（新增原生载荷与非法响应校验）、格式、Clippy 与示例编译通过。[macOS 运行 39192066009](https://github.com/littleseven2003/Timelet/actions/runs/39192066009)（`88fc7c0`）检查及 APP/DMG 打包通过，Windows 作业跳过。项目所有者操作后，独立 APP 已记录授权成功，以及 `open`、`complete`、`snooze` 三种原生动作和完整测试标识；该程序不执行真实完成写盘或稍后重调度。追加确认权限为 `authorized` 且横幅允许；通知已进入系统已投递列表，撤回后待投递与已投递列表均为空。隐藏 Dock 并隐藏窗口后，已观察到新通知的打开回调及窗口恢复，随后完成/稍后回调也均存在。权限关闭后已实测 `denied` 及发送失败提示，重新开启后恢复 `authorized` 与系统接受请求，当前设备核心原生能力验证通过。最低 macOS 12 设备与未知通知样式/专注模式组合仍留发布前验证。合并前静态检查、前端构建及业务测试通过，Rust 17 项再次通过；独立数据调试副本完成创建、编辑、近屿、归档/恢复、正常退出重启保留以及删除后重启不恢复。面板渲染、打开主窗口与失焦收起通过。临时配置显式展示面板，不冒充托盘点击验证；项目所有者已实测确认菜单栏图标的展开/收起与右键打开均正常。托盘提示和主窗口改用配置应用名，生产默认显示不变，测试副本可辨认。P2-A 当前 macOS 范围验收通过；[运行 39211815139](https://github.com/littleseven2003/Timelet/actions/runs/39211815139)（`caafd84`）检查及 APP/DMG 打包成功，Windows 跳过。文档收尾后以 `7493ee0` 整合主干。通知回调标识与回归细节见 [P2-A 验收记录](VALIDATION.md#2026-10-19-p2-a-macos-原生通知验证)。
+
+### 23.8 P2-B 数据与迁移（已完成并合入）
+
+基线为 P2-A 整合节点 `7493ee0`，分支 `feat/reminder-storage`。先复用锁定的 chrono 0.4.45，启用 std、clock、serde 并关闭默认的非必要特性；`reminders.rs` 定义通知规则、发生记录、投递状态与全局暂停状态。随后完成持久化层严格 `v2 → v3` 迁移与永久不覆盖 `entries.v2.backup.json` 保护（`42063c0`）、版本 3 存储与单锁提醒事务（`d8a72ba`）及前端类型与 API 契约同步（`4372622`）。工程检查（`pnpm lint`、`pnpm test` 10/10、`pnpm build`、`cargo fmt --check`、`cargo clippy --locked --all-targets -- -D warnings` 与 `cargo test --locked --lib` 51/51）全部通过并已整合主干；下一步切出 `feat/reminder-scheduler` 实施 P2-C 后台调度与动作。

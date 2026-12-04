@@ -53,9 +53,10 @@ export function entryDeadline(entry: Entry): Date {
 }
 
 // 从当前日与起始日的较晚者开始；日历递增避免夏令时回拨时停留在同一天。
+// 倒数日与提醒支持循环，正数日始终保留原始锚点。
 export function effectiveDeadline(entry: Entry, nowMs: number): Date {
   const anchor = entryDeadline(entry);
-  if (entry.entryType !== 'countdown' || !entry.time || !entry.repeat) return anchor;
+  if (entry.entryType === 'elapsed' || !entry.time || !entry.repeat) return anchor;
   const [hour, minute] = entry.time.split(':').map(Number);
   let candidate = startOfToday(Math.max(anchor.getTime(), nowMs));
   candidate.setHours(hour!, minute!, 0, 0);
@@ -113,15 +114,45 @@ export function entryDisplayValue(
 }
 
 export function isExpiredCountdown(entry: Entry, nowMs = Date.now()): boolean {
-  if (entry.entryType !== 'countdown' || (entry.time && entry.repeat)) return false;
+  if (
+    (entry.entryType !== 'countdown' && entry.entryType !== 'reminder') ||
+    (entry.time && entry.repeat)
+  )
+    return false;
   return entry.time
     ? entryDeadline(entry).getTime() < nowMs
     : addDays(entryDeadline(entry), 1).getTime() <= nowMs;
 }
 
 type Translate = (key: string, params?: Record<string, string | number>) => string;
+
+// 提醒以“今天 / 日期 + 时刻”表达待办瞬间，而不是剩余天数。
+function reminderDayText(entry: Entry, nowMs: number, t: Translate): string {
+  const date = effectiveDeadline(entry, nowMs);
+  const now = new Date(nowMs);
+  if (
+    date.getFullYear() === now.getFullYear() &&
+    date.getMonth() === now.getMonth() &&
+    date.getDate() === now.getDate()
+  ) {
+    return t('panel.compact.today');
+  }
+  const key =
+    date.getFullYear() === now.getFullYear()
+      ? 'panel.compact.monthDay'
+      : 'panel.compact.yearMonthDay';
+  return t(key, {
+    year: date.getFullYear(),
+    month: date.getMonth() + 1,
+    day: date.getDate(),
+  });
+}
+
 export function formatEntryText(entry: Entry, nowMs: number, t: Translate): string {
   if (!isValidDate(entry.date)) return '';
+  if (entry.entryType === 'reminder') {
+    return `${reminderDayText(entry, nowMs, t)} ${effectiveTime(entry, nowMs)}`;
+  }
   if (entry.time) return timedText(entry, nowMs, t);
   const days = entryDays(entry, startOfToday(nowMs));
   const unit = entry.displayUnit ?? 'day';
@@ -157,6 +188,7 @@ function compactTimedDuration(diff: number, t: Translate): string {
 // 快捷面板只保留辨认条目所需的最短时间语义，完整叙述留在主窗口。
 export function formatCompactEntryText(entry: Entry, nowMs: number, t: Translate): string {
   if (!isValidDate(entry.date)) return '';
+  if (entry.entryType === 'reminder') return effectiveTime(entry, nowMs);
   if (entry.time) {
     const diff = effectiveDeadline(entry, nowMs).getTime() - nowMs;
     const duration = compactTimedDuration(diff, t);
@@ -188,6 +220,7 @@ export function formatCompactEntryText(entry: Entry, nowMs: number, t: Translate
 
 export function formatCompactEntryMeta(entry: Entry, nowMs: number, t: Translate): string {
   if (!isValidDate(entry.date)) return '';
+  if (entry.entryType === 'reminder') return reminderDayText(entry, nowMs, t);
   if (entry.repeat && entry.time && entry.entryType === 'countdown') {
     return `${t(`config.repeat.${entry.repeat}`)} · ${effectiveTime(entry, nowMs)}`;
   }
@@ -208,7 +241,7 @@ export function formatCompactEntryMeta(entry: Entry, nowMs: number, t: Translate
 export function formatEntryScheduleMeta(entry: Entry, nowMs: number, t: Translate): string {
   const date = effectiveDateIso(entry, nowMs);
   const occurrence =
-    entry.repeat && entry.entryType === 'countdown'
+    entry.repeat && entry.entryType !== 'elapsed'
       ? `${t(`config.repeat.${entry.repeat}`)} · ${t('config.nextOccurrence')} ${date}`
       : date;
   return entry.time ? `${occurrence} · ${effectiveTime(entry, nowMs)}` : occurrence;

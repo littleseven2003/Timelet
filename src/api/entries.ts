@@ -1,9 +1,12 @@
 import { invoke } from '@tauri-apps/api/core';
-import type { Entry } from '../types/entry';
+import type { Entry, ReminderState } from '../types/entry';
 
 export interface EntrySnapshot {
   entries: Entry[];
-  nearIsleEntryId?: string;
+  /** 缺失或 null 表示未选择近屿，与 Rust Option 序列化一致 */
+  nearIsleEntryId?: string | null;
+  /** 后端随快照返回的提醒运行状态 */
+  reminderState: ReminderState;
 }
 
 export const listEntries = () => invoke<EntrySnapshot>('entry_list');
