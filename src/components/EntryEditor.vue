@@ -3,7 +3,12 @@ import { computed, nextTick, onMounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import type { DisplayUnit, Entry, ReminderSchedule, ScheduledTime } from '../types/entry';
 import { previewReminder } from '../api/entries';
-import { formatEntryScheduleMeta, formatEntryText, isValidDate, parseLocalDate } from '../utils/entries';
+import {
+  formatEntryScheduleMeta,
+  formatEntryText,
+  isValidDate,
+  parseLocalDate,
+} from '../utils/entries';
 import DateTimePicker from './DateTimePicker.vue';
 import EntryTypeSymbol from './EntryTypeSymbol.vue';
 import SegmentedControl from './SegmentedControl.vue';
@@ -112,19 +117,22 @@ const nextTiming = computed(() =>
     : undefined,
 );
 
-// plannedAt 是后端按本地日历算出的发生时刻，直接交给本地化格式输出，
-// 既避免在 JS 里重建日期，也不会把 1–99 年误解释为 1901–1999。
+// localDate 负责后端算出的本地日历日，plannedAt 负责精确时刻。
+// parseLocalDate 使用 setFullYear，避免 new Date(year, ...) 把 1–99 年加 1900。
+function scheduledDate(value: ScheduledTime): Date {
+  const planned = new Date(value.plannedAt);
+  const date = parseLocalDate(value.localDate);
+  date.setHours(planned.getHours(), planned.getMinutes(), 0, 0);
+  return date;
+}
 function scheduledDateText(value: ScheduledTime): string {
-  return new Date(value.plannedAt).toLocaleDateString(locale.value, { dateStyle: 'medium' });
+  return scheduledDate(value).toLocaleDateString(locale.value, { dateStyle: 'medium' });
 }
 function scheduledTimeText(value: ScheduledTime): string {
   return new Date(value.plannedAt).toLocaleTimeString(locale.value, { timeStyle: 'short' });
 }
 function scheduledMomentText(value: ScheduledTime): string {
-  return new Date(value.plannedAt).toLocaleString(locale.value, {
-    dateStyle: 'medium',
-    timeStyle: 'short',
-  });
+  return `${scheduledDateText(value)} ${scheduledTimeText(value)}`;
 }
 
 const preview = computed(() => formatEntryText(draft.value, props.now, t, nextTiming.value));
