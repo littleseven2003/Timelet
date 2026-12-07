@@ -1,18 +1,24 @@
 use std::collections::HashSet;
 
 use chrono::{
-    DateTime, Datelike, Duration, LocalResult, NaiveDate, NaiveDateTime, NaiveTime, Offset,
+    DateTime, Datelike, Duration, LocalResult, Months, NaiveDate, NaiveDateTime, NaiveTime, Offset,
     SecondsFormat, TimeZone, Utc, Weekday,
 };
 use serde::{Deserialize, Serialize};
 
 pub(crate) const SUMMARY_PREFIX: &str = "timelet-summary:";
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct NotificationRule {
     pub revision: String,
     pub enabled_at: DateTime<Utc>,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub countdown_stages: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub anniversary: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub hundred_days: bool,
 }
 
 impl NotificationRule {
@@ -178,29 +184,127 @@ pub(crate) struct ReminderSchedule {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum RepeatKind {
+pub(crate) enum RepeatKind {
     Daily,
     Workday,
+    Weekly,
+    Monthly,
+    Yearly,
+    HundredDays,
 }
 
 impl RepeatKind {
-    fn allows(self, date: NaiveDate) -> bool {
+    pub(crate) fn parse(rule: &str) -> Option<Self> {
+        match rule {
+            "daily" => Some(Self::Daily),
+            "workday" => Some(Self::Workday),
+            "weekly" => Some(Self::Weekly),
+            "monthly" => Some(Self::Monthly),
+            "yearly" => Some(Self::Yearly),
+            _ => None,
+        }
+    }
+
+    fn allows(self, anchor: NaiveDate, date: NaiveDate) -> bool {
         match self {
             Self::Daily => true,
             Self::Workday => !matches!(date.weekday(), Weekday::Sat | Weekday::Sun),
+            Self::Weekly => date.weekday() == anchor.weekday(),
+            Self::Monthly | Self::Yearly => {
+                let months = (date.year() - anchor.year()) * 12 + date.month() as i32
+                    - anchor.month() as i32;
+                (self == Self::Monthly || months % 12 == 0)
+                    && anchor.checked_add_months(Months::new(months as u32)) == Some(date)
+            }
+            Self::HundredDays => (date - anchor).num_days() % 100 == 0,
         }
     }
 }
 
 const DEFAULT_REMINDER_TIME: (u32, u32) = (9, 0);
-// 正常时区里下一次发生最多跨一个周末或一次夏令时切换；上限只防止异常数据无限循环。
+// 即使是按年循环，正常相邻两次发生也最多相隔 366 个日历日。
 const MAX_SEARCH_DAYS: u32 = 400;
 
-/// 纯函数计算条目的提醒计划，所有“当前时间”和时区都由调用方注入。
-///
-/// 返回的 `next` 不早于 `now`，`latest` 不晚于 `now`；两种情况都只接受
-/// `planned_at >= enabledAt` 的发生。归档、未启用通知、无效字段返回 `None`；
-/// 单次条目若唯一发生早于启用时间，也返回 `None`。
+struct ScheduleSeries {
+    anchor: NaiveDate,
+    time: NaiveTime,
+    repeat: Option<RepeatKind>,
+    lead_days: i64,
+    skip_anchor: bool,
+}
+
+impl ScheduleSeries {
+    fn find<Tz: TimeZone>(
+        &self,
+        threshold: DateTime<Utc>,
+        enabled_at: DateTime<Utc>,
+        tz: &Tz,
+        forward: bool,
+    ) -> Option<ScheduledTime> {
+        let earliest = if self.skip_anchor {
+            self.anchor.succ_opt()?
+        } else {
+            self.anchor
+        };
+        let lead = Duration::days(self.lead_days);
+        let mut date = if self.repeat.is_none() {
+            earliest
+        } else {
+            let local_date = threshold.with_timezone(tz).date_naive();
+            // 前一天的缺失本地时刻可能因时区跳变顺延到今天。
+            let start = if forward {
+                local_date.pred_opt().unwrap_or(local_date)
+            } else {
+                local_date
+            };
+            let start = start.checked_add_signed(lead)?;
+            if forward {
+                start.max(earliest)
+            } else {
+                start
+            }
+        };
+        for _ in 0..MAX_SEARCH_DAYS {
+            if date < earliest {
+                break;
+            }
+            if self
+                .repeat
+                .is_none_or(|repeat| repeat.allows(self.anchor, date))
+            {
+                let notification_date = date.checked_sub_signed(lead)?;
+                if let Some(planned_at) = resolve_local(tz, notification_date, self.time) {
+                    if planned_at >= enabled_at
+                        && (if forward {
+                            planned_at >= threshold
+                        } else {
+                            planned_at <= threshold
+                        })
+                    {
+                        return Some(ScheduledTime {
+                            local_date: planned_at.with_timezone(tz).date_naive(),
+                            planned_at,
+                        });
+                    }
+                    if !forward && planned_at < enabled_at {
+                        break;
+                    }
+                }
+            }
+            if self.repeat.is_none() {
+                break;
+            }
+            date = if forward {
+                date.succ_opt()?
+            } else {
+                date.pred_opt()?
+            };
+        }
+        None
+    }
+}
+
+/// 预览与调度使用同一个计划。相同 UTC 时刻的不同来源合并为一个发生。
 pub(crate) fn calculate_schedule<Tz: TimeZone>(
     entry: &crate::storage::Entry,
     now: DateTime<Utc>,
@@ -211,137 +315,63 @@ pub(crate) fn calculate_schedule<Tz: TimeZone>(
     }
     let rule = entry.notification.as_ref()?;
     let anchor = NaiveDate::parse_from_str(&entry.date, "%Y-%m-%d").ok()?;
-
     let repeat = match entry.repeat.as_deref() {
+        Some(value) => Some(RepeatKind::parse(value)?),
         None => None,
-        Some("daily") => Some(RepeatKind::Daily),
-        Some("workday") => Some(RepeatKind::Workday),
-        Some(_) => return None,
     };
-
-    // 三类条目：reminder 必须带时刻；带时刻倒数日可循环，纯日期倒数日固定 09:00；
-    // 正数日为起始日单次通知，未填时刻时同样使用 09:00。
-    let (time, repeat) = match entry.entry_type.as_str() {
-        "reminder" => (parse_entry_time(entry.time.as_deref()?)?, repeat),
-        "countdown" => match entry.time.as_deref() {
-            Some(value) => (parse_entry_time(value)?, repeat),
-            None if repeat.is_none() => (default_reminder_time()?, None),
-            None => return None,
-        },
-        "elapsed" if repeat.is_none() => match entry.time.as_deref() {
-            Some(value) => (parse_entry_time(value)?, None),
-            None => (default_reminder_time()?, None),
-        },
+    let time = match (entry.entry_type.as_str(), entry.time.as_deref()) {
+        ("countdown" | "reminder", Some(value)) => parse_entry_time(value)?,
+        ("elapsed", Some(value)) if repeat.is_none() => parse_entry_time(value)?,
+        ("elapsed" | "countdown", None) if repeat.is_none() => default_reminder_time()?,
         _ => return None,
     };
 
-    let enabled_at = rule.enabled_at;
-    let now_local_date = now.with_timezone(tz).date_naive();
-
-    let Some(repeat) = repeat else {
-        let planned_at = resolve_local(tz, anchor, time)?;
-        if planned_at < enabled_at {
-            return None;
-        }
-        let scheduled = ScheduledTime {
-            local_date: anchor,
-            planned_at,
+    let mut next: Option<ScheduledTime> = None;
+    let mut latest: Option<ScheduledTime> = None;
+    let mut include = |repeat, lead_days, skip_anchor| {
+        let series = ScheduleSeries {
+            anchor,
+            time,
+            repeat,
+            lead_days,
+            skip_anchor,
         };
-        return Some(ReminderSchedule {
-            next: (planned_at >= now).then(|| scheduled.clone()),
-            latest: (planned_at <= now).then_some(scheduled),
-        });
-    };
-
-    // 从 now、锚点以及启用时间前一日三者中较晚者开始，避免锚点很远时逐日空转；
-    // 启用时间前一日是保守下界，确保“当天稍晚才启用”的发生不会被漏算。
-    let enabled_local_date = enabled_at.with_timezone(tz).date_naive();
-    let search_start = now_local_date
-        .max(anchor)
-        .max(enabled_local_date.pred_opt().unwrap_or(enabled_local_date));
-
-    let next = find_next(tz, anchor, time, repeat, search_start, now, enabled_at);
-    let latest = if now < enabled_at {
-        None
-    } else {
-        find_latest(tz, anchor, time, repeat, now_local_date, now, enabled_at)
-    };
-
-    match (next, latest) {
-        (None, None) => None,
-        (next, latest) => Some(ReminderSchedule { next, latest }),
-    }
-}
-
-fn find_next<Tz: TimeZone>(
-    tz: &Tz,
-    anchor: NaiveDate,
-    time: NaiveTime,
-    repeat: RepeatKind,
-    start: NaiveDate,
-    now: DateTime<Utc>,
-    enabled_at: DateTime<Utc>,
-) -> Option<ScheduledTime> {
-    let mut date = first_repeating_date(anchor, start, repeat)?;
-    for _ in 0..MAX_SEARCH_DAYS {
-        if let Some(planned_at) = resolve_local(tz, date, time) {
-            if planned_at >= enabled_at && planned_at >= now {
-                return Some(ScheduledTime {
-                    local_date: date,
-                    planned_at,
-                });
+        if let Some(candidate) = series.find(now.max(rule.enabled_at), rule.enabled_at, tz, true) {
+            if next
+                .as_ref()
+                .is_none_or(|old| candidate.planned_at < old.planned_at)
+            {
+                next = Some(candidate);
             }
         }
-        date = first_repeating_date(anchor, date.succ_opt()?, repeat)?;
-    }
-    None
-}
-
-fn find_latest<Tz: TimeZone>(
-    tz: &Tz,
-    anchor: NaiveDate,
-    time: NaiveTime,
-    repeat: RepeatKind,
-    start: NaiveDate,
-    now: DateTime<Utc>,
-    enabled_at: DateTime<Utc>,
-) -> Option<ScheduledTime> {
-    let mut date = start;
-    let enabled_date = enabled_at.with_timezone(tz).date_naive();
-    let lower = anchor.max(enabled_date.pred_opt().unwrap_or(enabled_date));
-    for _ in 0..MAX_SEARCH_DAYS {
-        if date < lower {
-            return None;
-        }
-        if repeat.allows(date) {
-            if let Some(planned_at) = resolve_local(tz, date, time) {
-                if planned_at <= now && planned_at >= enabled_at {
-                    return Some(ScheduledTime {
-                        local_date: date,
-                        planned_at,
-                    });
+        if now >= rule.enabled_at {
+            if let Some(candidate) = series.find(now, rule.enabled_at, tz, false) {
+                if latest
+                    .as_ref()
+                    .is_none_or(|old| candidate.planned_at > old.planned_at)
+                {
+                    latest = Some(candidate);
                 }
             }
         }
-        date = date.pred_opt()?;
-    }
-    None
-}
+    };
 
-fn first_repeating_date(
-    anchor: NaiveDate,
-    start: NaiveDate,
-    repeat: RepeatKind,
-) -> Option<NaiveDate> {
-    let mut date = anchor.max(start);
-    // 工作日最多向后再跨两天；循环上限只是防御。
-    for _ in 0..=7 {
-        if repeat.allows(date) {
-            return Some(date);
+    include(repeat, 0, false);
+    if entry.entry_type == "countdown" && rule.countdown_stages {
+        for lead_days in [7, 1] {
+            include(repeat, lead_days, false);
         }
-        date = date.succ_opt()?;
     }
-    None
+    if entry.entry_type == "elapsed" {
+        if rule.anniversary {
+            include(Some(RepeatKind::Yearly), 0, true);
+        }
+        if rule.hundred_days {
+            include(Some(RepeatKind::HundredDays), 0, true);
+        }
+    }
+
+    (next.is_some() || latest.is_some()).then_some(ReminderSchedule { next, latest })
 }
 
 fn default_reminder_time() -> Option<NaiveTime> {
@@ -482,6 +512,7 @@ mod tests {
         assert!(NotificationRule {
             revision: "".into(),
             enabled_at: rule.enabled_at,
+            ..NotificationRule::default()
         }
         .validate()
         .is_err());
@@ -512,6 +543,7 @@ mod tests {
             notification: Some(NotificationRule {
                 revision: "rev-1".into(),
                 enabled_at: instant("2020-01-01T00:00:00Z"),
+                ..NotificationRule::default()
             }),
             display_unit: None,
             note: None,
@@ -539,6 +571,103 @@ mod tests {
             &schedule.latest
         };
         value.as_ref().unwrap().local_date
+    }
+
+    #[test]
+    fn calendar_repeats_keep_the_original_anchor() {
+        for (repeat, anchor, now, next, latest) in [
+            (
+                "weekly",
+                "2026-10-19",
+                "2026-10-20",
+                "2026-10-26",
+                "2026-10-19",
+            ),
+            (
+                "monthly",
+                "2024-01-31",
+                "2024-02-01",
+                "2024-02-29",
+                "2024-01-31",
+            ),
+            (
+                "monthly",
+                "2024-01-31",
+                "2024-03-01",
+                "2024-03-31",
+                "2024-02-29",
+            ),
+            (
+                "yearly",
+                "2024-02-29",
+                "2026-03-01",
+                "2027-02-28",
+                "2026-02-28",
+            ),
+            (
+                "yearly",
+                "2024-02-29",
+                "2027-03-01",
+                "2028-02-29",
+                "2027-02-28",
+            ),
+        ] {
+            let entry = reminder_entry("reminder", anchor, Some("09:00"), Some(repeat));
+            let schedule =
+                calculate_schedule(&entry, instant(&format!("{now}T08:00:00Z")), &Utc).unwrap();
+            assert_eq!(
+                planned_at(&schedule, true),
+                instant(&format!("{next}T09:00:00Z"))
+            );
+            assert_eq!(
+                planned_at(&schedule, false),
+                instant(&format!("{latest}T09:00:00Z"))
+            );
+        }
+    }
+
+    #[test]
+    fn weekly_repeats_resolve_the_gap_and_overlap_at_the_anchored_wall_time() {
+        let spring = reminder_entry("reminder", "2026-03-22", Some("02:30"), Some("weekly"));
+        let now = instant("2026-03-29T00:00:00Z");
+        let schedule = calculate_schedule(&spring, now, &TestZone).unwrap();
+        assert_eq!(planned_at(&schedule, true), instant("2026-03-29T01:30:00Z"));
+
+        let autumn = reminder_entry("reminder", "2026-10-18", Some("02:30"), Some("weekly"));
+        let now = instant("2026-10-25T00:30:00Z");
+        let schedule = calculate_schedule(&autumn, now, &TestZone).unwrap();
+        assert_eq!(planned_at(&schedule, true), now);
+        assert_eq!(planned_at(&schedule, false), now);
+        let schedule = calculate_schedule(&autumn, now + Duration::minutes(1), &TestZone).unwrap();
+        assert_eq!(local_date_of(&schedule, true), date(2026, 11, 1));
+    }
+
+    #[test]
+    fn countdown_stages_and_elapsed_milestones_use_calendar_dates() {
+        let mut countdown = reminder_entry("countdown", "2024-03-10", None, None);
+        let rule = countdown.notification.as_mut().unwrap();
+        rule.countdown_stages = true;
+        rule.enabled_at = instant("2024-03-03T10:00:00Z");
+        let schedule =
+            calculate_schedule(&countdown, instant("2024-03-04T10:00:00Z"), &Utc).unwrap();
+        assert!(schedule.latest.is_none());
+        assert_eq!(planned_at(&schedule, true), instant("2024-03-09T09:00:00Z"));
+        let schedule =
+            calculate_schedule(&countdown, instant("2024-03-09T10:00:00Z"), &Utc).unwrap();
+        assert_eq!(planned_at(&schedule, true), instant("2024-03-10T09:00:00Z"));
+
+        let mut elapsed = reminder_entry("elapsed", "2024-02-29", Some("19:00"), None);
+        let rule = elapsed.notification.as_mut().unwrap();
+        rule.anniversary = true;
+        rule.hundred_days = true;
+        let schedule = calculate_schedule(&elapsed, instant("2024-03-01T00:00:00Z"), &Utc).unwrap();
+        assert_eq!(
+            planned_at(&schedule, false),
+            instant("2024-02-29T19:00:00Z")
+        );
+        assert_eq!(planned_at(&schedule, true), instant("2024-06-08T19:00:00Z"));
+        let schedule = calculate_schedule(&elapsed, instant("2025-02-28T00:00:00Z"), &Utc).unwrap();
+        assert_eq!(planned_at(&schedule, true), instant("2025-02-28T19:00:00Z"));
     }
 
     // 2026 年使用 +01:00 标准时；03-29 01:00Z 跳到 +02:00，10-25 01:00Z 回拨到 +01:00。

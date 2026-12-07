@@ -1,7 +1,7 @@
 use crate::persistence::{DataFile, Document};
 #[cfg(test)]
 use crate::reminders::Occurrence;
-use crate::reminders::{NotificationRule, OccurrenceStatus, ReminderState};
+use crate::reminders::{NotificationRule, OccurrenceStatus, ReminderState, RepeatKind};
 
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
@@ -24,7 +24,8 @@ pub struct Entry {
     pub date: String,
     // 可选时刻（HH:mm），缺失表示纯日期条目；提醒类型必需
     pub time: Option<String>,
-    // 循环规则（daily 每天 / workday 工作日），仅带时刻的条目生效
+    // 循环规则仅适用于带时刻的倒数日与提醒。
+    #[serde(default, deserialize_with = "deserialize_repeat")]
     pub repeat: Option<String>,
     // 可选通知规则；缺失或 null 表示未启用
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -40,6 +41,17 @@ pub struct Entry {
     pub archived: Option<bool>,
     pub created_at: String,
     pub updated_at: String,
+}
+
+fn deserialize_repeat<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<String>, D::Error> {
+    let repeat = Option::<String>::deserialize(deserializer)?;
+    Ok(match repeat.as_deref() {
+        Some("none") => None,
+        Some("weekdays") => Some("workday".into()),
+        _ => repeat,
+    })
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -203,7 +215,7 @@ impl Document for Store {
                 || entry
                     .repeat
                     .as_deref()
-                    .is_some_and(|repeat| !matches!(repeat, "daily" | "workday"))
+                    .is_some_and(|repeat| RepeatKind::parse(repeat).is_none())
                 || !timing_valid
             {
                 return Err(format!(
@@ -213,6 +225,11 @@ impl Document for Store {
             }
             if let Some(rule) = &entry.notification {
                 rule.validate()?;
+                if (rule.countdown_stages && entry.entry_type != "countdown")
+                    || ((rule.anniversary || rule.hundred_days) && entry.entry_type != "elapsed")
+                {
+                    return Err(format!("条目「{}」的提醒规则与类型不匹配", entry.name));
+                }
             }
         }
         if self.near_isle_entry_id.as_ref().is_some_and(|id| {
@@ -333,9 +350,7 @@ impl Store {
                 // 计划变化但通知仍启用时，旧的规则修订不能再复用：
                 // 已发生的记录会与新时间/频率错配，必须先得到新的修订标识。
                 if let (Some(old), Some(new)) = (&existing.notification, &entry.notification) {
-                    if old.revision == new.revision
-                        && (plan_changed || old.enabled_at != new.enabled_at)
-                    {
+                    if old.revision == new.revision && (plan_changed || old != new) {
                         return Err("提醒计划已变化，请生成新的通知规则修订后再保存".into());
                     }
                 }
@@ -938,6 +953,7 @@ mod tests {
             notification: Some(NotificationRule {
                 revision: "rev-1".into(),
                 enabled_at: instant("2026-10-19T00:00:00Z"),
+                ..NotificationRule::default()
             }),
             display_unit: None,
             note: None,
@@ -1123,7 +1139,7 @@ mod tests {
         assert!(store.validate().is_err());
 
         let mut entry = reminder_entry();
-        entry.repeat = Some("weekly".into());
+        entry.repeat = Some("unknown".into());
         let mut store = Store::default();
         store.entries.push(entry);
         assert!(store.validate().is_err());
@@ -1139,6 +1155,54 @@ mod tests {
         let mut store = Store::default();
         store.entries.push(entry);
         assert!(store.validate().is_ok());
+    }
+
+    #[test]
+    fn v3_accepts_legacy_repeat_spellings_and_optional_rules() {
+        let mut entry = serde_json::to_value(reminder_entry()).unwrap();
+        for (stored, canonical) in [
+            ("none", None),
+            ("daily", Some("daily")),
+            ("weekdays", Some("workday")),
+            ("workday", Some("workday")),
+            ("weekly", Some("weekly")),
+            ("monthly", Some("monthly")),
+            ("yearly", Some("yearly")),
+        ] {
+            entry["repeat"] = serde_json::json!(stored);
+            let store = Store {
+                entries: vec![serde_json::from_value(entry.clone()).unwrap()],
+                ..Store::default()
+            };
+            assert!(store.validate().is_ok());
+            assert_eq!(store.entries[0].repeat.as_deref(), canonical);
+            let rule = store.entries[0].notification.as_ref().unwrap();
+            assert!(!rule.countdown_stages && !rule.anniversary && !rule.hundred_days);
+        }
+    }
+
+    #[test]
+    fn editing_milestones_requires_a_new_notification_revision() {
+        let mut entry = reminder_entry();
+        entry.entry_type = "elapsed".into();
+        entry.repeat = None;
+        let mut store = Store {
+            entries: vec![entry.clone()],
+            ..Store::default()
+        };
+        let planned = instant("2026-10-20T09:00:00Z");
+        store
+            .record_occurrence(Occurrence::new(entry.id.clone(), "rev-1".into(), planned).unwrap())
+            .unwrap();
+
+        entry.notification.as_mut().unwrap().anniversary = true;
+        assert!(store.upsert(entry.clone(), Some("u1"), None).is_err());
+        assert_eq!(store.reminder_state.occurrences.len(), 1);
+        entry.notification.as_mut().unwrap().revision = "rev-2".into();
+        store.upsert(entry, Some("u1"), None).unwrap();
+        assert!(store.validate().is_ok());
+        assert!(store.reminder_state.occurrences.is_empty());
+        assert!(store.entries[0].notification.as_ref().unwrap().anniversary);
     }
 
     #[test]
@@ -1189,6 +1253,7 @@ mod tests {
             notification: Some(NotificationRule {
                 revision: "rev-o".into(),
                 enabled_at: instant("2026-10-19T00:00:00Z"),
+                ..NotificationRule::default()
             }),
             ..reminder_entry()
         };
@@ -1496,7 +1561,7 @@ mod tests {
         assert!(elapsed.validate().is_err());
 
         let unknown: Store =
-            serde_json::from_str(&json.replace("\"daily\"", "\"weekly\"")).unwrap();
+            serde_json::from_str(&json.replace("\"daily\"", "\"unknown\"")).unwrap();
         assert!(unknown.validate().is_err());
     }
 
