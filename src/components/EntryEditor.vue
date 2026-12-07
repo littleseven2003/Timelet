@@ -34,6 +34,11 @@ const original = {
   time: draft.value.time ?? null,
   repeat: draft.value.repeat ?? null,
   notificationRevision: draft.value.notification?.revision ?? null,
+  notificationOptions: {
+    countdownStages: !!draft.value.notification?.countdownStages,
+    anniversary: !!draft.value.notification?.anniversary,
+    hundredDays: !!draft.value.notification?.hundredDays,
+  },
 };
 const nameInput = ref<HTMLInputElement>();
 const dateButton = ref<HTMLButtonElement>();
@@ -59,7 +64,10 @@ const renewRule = computed(() => {
     entry.entryType !== original.entryType ||
     entry.date !== original.date ||
     (entry.time ?? null) !== original.time ||
-    (entry.repeat ?? null) !== original.repeat
+    (entry.repeat ?? null) !== original.repeat ||
+    !!entry.notification?.countdownStages !== original.notificationOptions.countdownStages ||
+    !!entry.notification?.anniversary !== original.notificationOptions.anniversary ||
+    !!entry.notification?.hundredDays !== original.notificationOptions.hundredDays
   );
 });
 const previewInputs = computed(() => {
@@ -93,11 +101,16 @@ watch(
     if (!previewLoading.value) return;
     try {
       // 预览与后台调度共用同一份 Rust 日历计算；计划变化时以新的启用时间
-      // 试算，避免旧的 enabledAt 把已改到未来的发生过滤掉。
+      // 试算，避免旧的 enabledAt 把已改到未来的发生过滤掉。规则修订只替换
+      // 修订标识和启用时间，已经选择的阶段/周年/百天选项必须原样保留。
       const result = await previewReminder({
         ...draft.value,
         notification: renewRule.value
-          ? { revision: 'preview', enabledAt: new Date().toISOString() }
+          ? {
+              ...(draft.value.notification ?? {}),
+              revision: 'preview',
+              enabledAt: new Date().toISOString(),
+            }
           : draft.value.notification,
       });
       if (current) schedule.value = result;
@@ -111,11 +124,17 @@ watch(
 );
 const scheduledNext = computed(() => schedule.value?.next ?? null);
 const scheduledLatest = computed(() => schedule.value?.latest ?? null);
-const nextTiming = computed(() =>
-  notificationOn.value && scheduledNext.value
-    ? { plannedAt: scheduledNext.value.plannedAt }
-    : undefined,
-);
+const nextTiming = computed(() => {
+  if (!notificationOn.value || !scheduledNext.value) return undefined;
+  const entry = draft.value;
+  // 提醒以“下一次通知”为展示时刻；循环倒数日沿用下一次发生，但开启提前
+  // 阶段后阶段节点早于目标日，不能拿它覆盖倒数日的目标。
+  if (entry.entryType === 'reminder') return { plannedAt: scheduledNext.value.plannedAt };
+  if (entry.entryType === 'countdown' && entry.repeat && !entry.notification?.countdownStages) {
+    return { plannedAt: scheduledNext.value.plannedAt };
+  }
+  return undefined;
+});
 
 // localDate 负责后端算出的本地日历日，plannedAt 负责精确时刻。
 // parseLocalDate 使用 setFullYear，避免 new Date(year, ...) 把 1–99 年加 1900。
@@ -141,13 +160,8 @@ const previewMeta = computed(() => {
   if (draft.value.entryType === 'reminder') {
     return draft.value.repeat ? t(`config.repeat.${draft.value.repeat}`) : '';
   }
-  const next = scheduledNext.value;
-  if (notificationOn.value && next) {
-    const repeat = draft.value.repeat ? `${t(`config.repeat.${draft.value.repeat}`)} · ` : '';
-    const prefix = draft.value.repeat ? `${t('config.nextOccurrence')} ` : '';
-    const time = draft.value.time ? ` · ${scheduledTimeText(next)}` : '';
-    return `${repeat}${prefix}${scheduledDateText(next)}${time}`;
-  }
+  // 倒数日展示目标日（循环时展示下一次发生）、正数日展示原始锚点；
+  // 下一次通知（含提前阶段或里程碑）只在下方通知行展示，不覆盖展示目标。
   return formatEntryScheduleMeta(draft.value, props.now, t, nextTiming.value);
 });
 const scheduleIssue = computed(() => {
@@ -175,7 +189,10 @@ const units = computed(() =>
   ['day', 'week', 'month', 'year'].map((value) => ({ value, label: t(`config.unit.${value}`) })),
 );
 const repeats = computed(() =>
-  ['none', 'daily', 'workday'].map((value) => ({ value, label: t(`config.repeat.${value}`) })),
+  ['none', 'daily', 'workday', 'weekly', 'monthly', 'yearly'].map((value) => ({
+    value,
+    label: t(`config.repeat.${value}`),
+  })),
 );
 const dateLabel = computed(() => {
   if (draft.value.entryType === 'elapsed') return t('config.startDate');
@@ -188,6 +205,32 @@ function newNotificationRule() {
   return { revision: crypto.randomUUID(), enabledAt: new Date().toISOString() };
 }
 
+type NotificationOption = 'countdownStages' | 'anniversary' | 'hundredDays';
+
+// 每次替换整个规则对象，确保预览监听能感知选项变化；关闭的选项直接移除，
+// 与后端“缺失即为 false”的序列化保持一致。
+function setNotificationOption(option: NotificationOption, enabled: boolean) {
+  const rule = draft.value.notification;
+  if (!rule) return;
+  const next = { ...rule };
+  if (enabled) next[option] = true;
+  else delete next[option];
+  draft.value.notification = next;
+}
+
+// 切换类型时只保留当前类型支持的附加通知选项。
+function clearNotificationOptions(type: Entry['entryType']) {
+  const rule = draft.value.notification;
+  if (!rule) return;
+  const next = { ...rule };
+  if (type !== 'countdown') delete next.countdownStages;
+  if (type !== 'elapsed') {
+    delete next.anniversary;
+    delete next.hundredDays;
+  }
+  draft.value.notification = next;
+}
+
 function toggleNotification(enabled: boolean) {
   if (enabled) {
     draft.value.notification = newNotificationRule();
@@ -198,10 +241,16 @@ function toggleNotification(enabled: boolean) {
   draft.value.notification = hadNotification ? null : undefined;
 }
 
+function changeRepeat(event: Event) {
+  const value = (event.target as HTMLSelectElement).value;
+  draft.value.repeat = value === 'none' ? undefined : (value as Entry['repeat']);
+}
+
 function changeType(type: string) {
   if (type === draft.value.entryType) return;
   draft.value.entryType = type as Entry['entryType'];
   if (type === 'elapsed') draft.value.repeat = undefined;
+  clearNotificationOptions(type as Entry['entryType']);
   if (type === 'reminder') {
     if (!validTime.value) draft.value.time = '09:00';
     // 新建或从其他类型切换为提醒时默认开启；编辑既有提醒时尊重其已保存的开关。
@@ -237,7 +286,7 @@ function submit() {
       draft.value.entryType !== 'elapsed' && draft.value.time ? draft.value.repeat : undefined,
     notification:
       draft.value.notification && renewRule.value
-        ? newNotificationRule()
+        ? { ...draft.value.notification, ...newNotificationRule() }
         : draft.value.notification,
     updatedAt: new Date().toISOString(),
   });
@@ -313,15 +362,18 @@ defineExpose({ submit: () => form.value?.requestSubmit() });
         <small v-if="scheduleIssue" class="field-hint">{{ scheduleIssue }}</small>
       </div>
       <div v-if="draft.time && draft.entryType !== 'elapsed'" class="field frequency-field">
-        <span id="repeat-label">{{ t('config.fieldRepeat') }}</span
-        ><SegmentedControl
-          :model-value="draft.repeat ?? 'none'"
-          :options="repeats"
-          aria-labelledby="repeat-label"
-          @update:model-value="
-            draft.repeat = $event === 'none' ? undefined : ($event as Entry['repeat'])
-          "
-        /><small v-if="notificationOn && draft.repeat === 'workday'">{{
+        <label for="entry-repeat">{{ t('config.fieldRepeat') }}</label>
+        <select
+          id="entry-repeat"
+          class="text-input frequency-select"
+          :value="draft.repeat ?? 'none'"
+          @change="changeRepeat"
+        >
+          <option v-for="option in repeats" :key="option.value" :value="option.value">
+            {{ option.label }}
+          </option>
+        </select>
+        <small v-if="notificationOn && draft.repeat === 'workday'">{{
           t('reminder.repeatHint')
         }}</small
         ><small v-else-if="!notificationOn">{{ t('config.repeatHint') }}</small>
@@ -361,6 +413,31 @@ defineExpose({ submit: () => form.value?.requestSubmit() });
       </div>
       <details class="more">
         <summary>{{ t('config.showMore') }}</summary>
+        <template v-if="notificationOn && draft.entryType === 'countdown'">
+          <label class="inline-field"
+            ><span>{{ t('reminder.countdownStages') }}</span
+            ><ToggleSwitch
+              :model-value="!!draft.notification?.countdownStages"
+              @update:model-value="setNotificationOption('countdownStages', $event)"
+          /></label>
+          <small class="option-hint">{{ t('reminder.countdownStagesHint') }}</small>
+        </template>
+        <template v-else-if="notificationOn && draft.entryType === 'elapsed'">
+          <label class="inline-field"
+            ><span>{{ t('reminder.anniversary') }}</span
+            ><ToggleSwitch
+              :model-value="!!draft.notification?.anniversary"
+              @update:model-value="setNotificationOption('anniversary', $event)"
+          /></label>
+          <small class="option-hint">{{ t('reminder.anniversaryHint') }}</small>
+          <label class="inline-field"
+            ><span>{{ t('reminder.hundredDays') }}</span
+            ><ToggleSwitch
+              :model-value="!!draft.notification?.hundredDays"
+              @update:model-value="setNotificationOption('hundredDays', $event)"
+          /></label>
+          <small class="option-hint">{{ t('reminder.hundredDaysHint') }}</small>
+        </template>
         <div v-if="!draft.time" class="field">
           <span id="unit-label">{{ t('config.fieldUnit') }}</span
           ><SegmentedControl
@@ -468,6 +545,14 @@ fieldset {
   background: var(--ts-surface);
   border-radius: 8px;
   color: var(--ts-text);
+  cursor: pointer;
+}
+.frequency-select {
+  justify-self: start;
+  width: auto;
+  min-width: 168px;
+  padding: 8px 10px;
+  font-size: 12px;
   cursor: pointer;
 }
 .semantic-preview {
