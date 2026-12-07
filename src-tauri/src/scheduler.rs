@@ -237,13 +237,17 @@ fn materialize<Tz: TimeZone>(
 ) -> Result<bool, String> {
     let mut changed = false;
     for entry in entries {
-        if paused && (entry.repeat.is_some() || entry.entry_type == "elapsed") {
-            // 暂停结束后只补算最新循环，不累积暂停期间的旧周期。
-            continue;
-        }
         let Some(rule) = &entry.notification else {
             continue;
         };
+        let multiple = entry.repeat.is_some()
+            || rule.countdown_stages
+            || rule.anniversary
+            || rule.hundred_days;
+        if paused && (multiple || entry.entry_type == "elapsed") {
+            // 暂停结束后只补算最新节点，不累积暂停期间的旧周期。
+            continue;
+        }
         let Some(due) = calculate_schedule(entry, now, tz).and_then(|schedule| schedule.latest)
         else {
             continue;
@@ -259,7 +263,7 @@ fn materialize<Tz: TimeZone>(
         let already_recorded = state.occurrences.iter().any(|occurrence| {
             occurrence.entry_id == entry.id
                 && occurrence.revision == rule.revision
-                && (entry.repeat.is_none()
+                && (!multiple
                     || occurrence.planned_at == due.planned_at
                     || occurrence
                         .local_date
@@ -489,6 +493,63 @@ mod tests {
         scheduler.tick(&fixture.store, &adapter, due, &Utc).unwrap();
         assert_eq!(fixture.occurrences()[0].delivery, DeliveryStatus::Submitted);
         assert_eq!(adapter.sends.borrow().len(), 1);
+    }
+
+    #[test]
+    fn weekly_target_and_stage_collide_once_without_blocking_other_stages() {
+        let mut countdown = entry("stages", "countdown", Some("weekly"));
+        countdown["time"] = json!("09:00");
+        countdown["notification"]["countdownStages"] = json!(true);
+        let fixture = Fixture::new(&[countdown]);
+        let adapter = Adapter::default();
+        let mut scheduler = Scheduler::default();
+        for time in [
+            "2026-10-18T09:00:00Z",
+            "2026-10-19T09:00:00Z",
+            "2026-10-19T09:00:01Z",
+            "2026-10-25T09:00:00Z",
+            "2026-10-26T09:00:00Z",
+        ] {
+            scheduler
+                .tick(&fixture.store, &adapter, instant(time), &Utc)
+                .unwrap();
+        }
+        let occurrences = fixture.occurrences();
+        assert_eq!(occurrences.len(), 4);
+        assert_eq!(adapter.sends.borrow().len(), 4);
+        assert_eq!(
+            occurrences
+                .iter()
+                .filter(|item| item.planned_at == instant("2026-10-19T09:00:00Z"))
+                .count(),
+            1,
+        );
+    }
+
+    #[test]
+    fn elapsed_milestones_can_deliver_after_start_and_collide_once() {
+        let mut elapsed = entry("milestones", "elapsed", None);
+        elapsed["date"] = json!("2024-02-29");
+        elapsed["notification"]["enabledAt"] = json!("2024-02-28T00:00:00Z");
+        elapsed["notification"]["hundredDays"] = json!(true);
+        elapsed["notification"]["anniversary"] = json!(true);
+        let fixture = Fixture::new(&[elapsed]);
+        let adapter = Adapter::default();
+        let mut scheduler = Scheduler::default();
+        for time in [
+            "2024-02-29T09:00:00Z",
+            "2024-06-08T08:59:59Z",
+            "2024-06-08T09:00:01Z",
+            // 平年周年与第 8400 天重合。
+            "2047-02-28T09:00:00Z",
+            "2047-02-28T09:00:01Z",
+        ] {
+            scheduler
+                .tick(&fixture.store, &adapter, instant(time), &Utc)
+                .unwrap();
+        }
+        assert_eq!(fixture.occurrences().len(), 3);
+        assert_eq!(adapter.sends.borrow().len(), 3);
     }
 
     #[test]

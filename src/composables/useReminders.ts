@@ -86,7 +86,7 @@ function timingFor(entry: Entry): EntryTiming | undefined {
     plannedAt:
       entry.entryType === 'reminder'
         ? (pending?.effectiveAt ?? schedule?.next?.plannedAt ?? schedule?.latest?.plannedAt)
-        : entry.repeat
+        : entry.repeat && !entry.notification.countdownStages
           ? schedule?.next?.plannedAt
           : undefined,
     pending: !!pending,

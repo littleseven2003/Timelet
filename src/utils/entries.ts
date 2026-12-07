@@ -68,24 +68,50 @@ export function entryDeadline(entry: Entry): Date {
   return date;
 }
 
-// 从当前日与起始日的较晚者开始；日历递增避免夏令时回拨时停留在同一天。
-// 倒数日与提醒支持循环，正数日始终保留原始锚点。
+// 日历日用 UTC 序号递增，再将候选日期与原始时刻组合为本地时间。
+// 这样短月截断及夏令时顺延都不会改变下一次发生的锚点。
+function repeatOccurrence(entry: Entry, threshold: number, direction: 1 | -1): Date | undefined {
+  const [year, month, day] = entry.date.split('-').map(Number) as [number, number, number];
+  const [hour, minute] = entry.time!.split(':').map(Number) as [number, number];
+  const anchor = new Date(0);
+  anchor.setUTCFullYear(year, month - 1, day);
+  const anchorDay = anchor.getTime() / DAY;
+  const localDay = ordinal(new Date(threshold));
+  let index = direction === 1 ? Math.max(localDay - 1, anchorDay) : localDay;
+  for (let checked = 0; index >= anchorDay && checked < 400; checked++, index += direction) {
+    const date = new Date(index * DAY);
+    const candidateMonth = date.getUTCMonth();
+    if (entry.repeat === 'workday' && [0, 6].includes(date.getUTCDay())) continue;
+    if (entry.repeat === 'weekly' && (index - anchorDay) % 7 !== 0) continue;
+    if (entry.repeat === 'yearly' && candidateMonth !== month - 1) continue;
+    if (entry.repeat === 'monthly' || entry.repeat === 'yearly') {
+      const end = new Date(date);
+      end.setUTCMonth(candidateMonth + 1, 0);
+      if (date.getUTCDate() !== Math.min(day, end.getUTCDate())) continue;
+    }
+    const candidate = new Date(0);
+    candidate.setFullYear(date.getUTCFullYear(), candidateMonth, date.getUTCDate());
+    candidate.setHours(hour, minute, 0, 0);
+    if (direction === 1 ? candidate.getTime() >= threshold : candidate.getTime() < threshold) {
+      return candidate;
+    }
+  }
+}
+
 export function effectiveDeadline(entry: Entry, nowMs: number, timing?: EntryTiming): Date {
-  if (timing?.plannedAt && entry.entryType !== 'elapsed') return new Date(timing.plannedAt);
+  if (timing?.plannedAt && entry.entryType !== 'elapsed') {
+    const planned = new Date(timing.plannedAt);
+    if (
+      !entry.repeat ||
+      (entry.entryType === 'reminder' && timing.pending) ||
+      planned.getTime() >= nowMs
+    ) {
+      return planned;
+    }
+  }
   const anchor = entryDeadline(entry);
   if (entry.entryType === 'elapsed' || !entry.time || !entry.repeat) return anchor;
-  const [hour, minute] = entry.time.split(':').map(Number);
-  let candidate = startOfToday(Math.max(anchor.getTime(), nowMs));
-  candidate.setHours(hour!, minute!, 0, 0);
-  while (
-    candidate.getTime() < nowMs ||
-    candidate.getTime() < anchor.getTime() ||
-    (entry.repeat === 'workday' && (candidate.getDay() === 0 || candidate.getDay() === 6))
-  ) {
-    candidate = addDays(candidate, 1);
-    candidate.setHours(hour!, minute!, 0, 0);
-  }
-  return candidate;
+  return repeatOccurrence(entry, nowMs, 1) ?? anchor;
 }
 
 export function effectiveDateIso(entry: Entry, nowMs = Date.now(), timing?: EntryTiming): string {
@@ -383,14 +409,8 @@ export function sortEntries(entries: Entry[], nowMs = Date.now(), timingFor?: Ti
 }
 
 function repeatCycleStart(entry: Entry, end: Date, created: Date): Date {
-  const anchor = entryDeadline(entry);
-  if (end.getTime() <= anchor.getTime()) return created;
-  let previous = addDays(end, -1);
-  while (entry.repeat === 'workday' && (previous.getDay() === 0 || previous.getDay() === 6)) {
-    previous = addDays(previous, -1);
-  }
-  if (previous.getTime() < anchor.getTime()) return created;
-  return previous.getTime() < created.getTime() ? created : previous;
+  const previous = repeatOccurrence(entry, end.getTime(), -1);
+  return previous && previous > created ? previous : created;
 }
 
 // 有终点的倒数日使用真实区间；循环条目使用上一发生点到下一发生点的当前周期。

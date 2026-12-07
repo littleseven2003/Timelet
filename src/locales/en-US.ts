@@ -97,6 +97,15 @@ export default {
     lastNotification: 'Most recent scheduled time · {time}',
     requireDateTime: 'Choose a reminder date and time.',
     repeatHint: 'Workdays are Monday through Friday.',
+    countdownStages: '7 and 1 days early',
+    countdownStagesHint:
+      'Also notifies 7 and 1 days before the target date. The target date still notifies, and each repeat gets the same early reminders.',
+    anniversary: 'Every anniversary',
+    anniversaryHint:
+      'Notifies each year on the anniversary of the start date; the start date itself still notifies.',
+    hundredDays: 'Every 100 days',
+    hundredDaysHint:
+      'Notifies every 100 days from the start date; the start date itself still notifies.',
     singleHint: 'Reminds you once at {time} on the selected date.',
     noUpcoming: 'No upcoming notification',
     previewError: 'Could not preview this reminder.',
@@ -202,6 +211,9 @@ export default {
       none: 'Once',
       daily: 'Daily',
       workday: 'Monday–Friday',
+      weekly: 'Weekly',
+      monthly: 'Monthly',
+      yearly: 'Yearly',
     },
     nextOccurrence: 'Next',
     fieldUnit: 'Display unit',
@@ -241,7 +253,7 @@ export default {
     chooseDate: 'Choose date',
     invalidTime: 'Enter a valid time (00:00–23:59)',
     repeatHint:
-      'For repeats, the date is the first active day. After the set time, the countdown advances to the next occurrence. System notifications are not available yet.',
+      'For repeats, the date is the first active day. Monthly and yearly repeats keep the original date; shorter months use their last day, and Feb 29 uses Feb 28 in common years.',
     progressRange: 'Recorded {start}, target {end}',
     navigation: 'Entries',
     otherNavigation: 'Manage application',

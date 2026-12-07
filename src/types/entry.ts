@@ -4,13 +4,16 @@ export type EntryType = 'countdown' | 'elapsed' | 'reminder';
 export type DisplayUnit = 'day' | 'week' | 'month' | 'year';
 
 /** 循环规则（仅带时刻的条目生效） */
-export type RepeatRule = 'daily' | 'workday';
+export type RepeatRule = 'daily' | 'workday' | 'weekly' | 'monthly' | 'yearly';
 
 /** 提醒规则，与 Rust NotificationRule 的 camelCase 序列化一致 */
 export interface NotificationRule {
   revision: string;
   /** UTC 时间（RFC 3339） */
   enabledAt: string;
+  countdownStages?: boolean;
+  anniversary?: boolean;
+  hundredDays?: boolean;
 }
 
 export type OccurrenceStatus = 'pending' | 'completed';

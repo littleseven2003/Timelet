@@ -99,6 +99,37 @@ test('未来循环保留锚点，周末顺延，确切日期与相对值一致',
   assert.equal(u.effectiveDateIso(exact, now + 1), '2026-09-01');
 });
 
+test('周、月、年循环按原始锚点选择实际日期', () => {
+  process.env.TZ = 'Asia/Shanghai';
+  for (const [repeat, date, now, expected] of [
+    ['weekly', '2026-05-11', '2026-05-10T10:00:00', '2026-05-11'],
+    ['weekly', '2026-05-11', '2026-05-11T09:00:01', '2026-05-18'],
+    ['monthly', '2024-01-31', '2024-02-01T10:00:00', '2024-02-29'],
+    ['monthly', '2024-01-31', '2024-03-01T10:00:00', '2024-03-31'],
+    ['yearly', '2024-02-29', '2025-02-01T10:00:00', '2025-02-28'],
+    ['yearly', '2024-02-29', '2028-02-01T10:00:00', '2028-02-29'],
+  ]) {
+    const loop = entry({ date, repeat, time: '09:00' });
+    assert.equal(u.effectiveDateIso(loop, Date.parse(now)), expected);
+  }
+});
+
+test('循环进度按上次实际发生计算，保留夏令时两侧的原始时刻', () => {
+  process.env.TZ = 'America/New_York';
+  const loop = entry({
+    date: '2026-03-01',
+    repeat: 'weekly',
+    time: '02:30',
+    createdAt: '2026-02-01T00:00:00Z',
+  });
+  const now = Date.parse('2026-03-08T03:30:00');
+  assert.equal(u.effectiveTime(loop, now), '03:30');
+  assert.equal(u.effectiveTime(loop, now + 1), '02:30');
+  const progress = u.entryProgress(loop, now + 1);
+  assert.equal(progress.start, '2026-03-08');
+  assert.equal(progress.end, '2026-03-15');
+});
+
 test('每日 17:00 在到达后推进到次日，单次条目保持过期', () => {
   process.env.TZ = 'Asia/Shanghai';
   const daily = entry({ date: '2026-09-01', time: '17:00', repeat: 'daily' });
@@ -253,6 +284,19 @@ test('提醒显示和分区采用后端发生时间', () => {
   assert.equal(u.formatCompactEntryText(item, now, compactTranslate, timing), '13:37');
   assert.equal(u.formatCompactEntryMeta(item, now, compactTranslate, timing), '9月16日');
   assert.equal(u.sectionOf(item, now, timing), 'later');
+});
+
+test('循环提醒越过旧快照后及时推进，待处理的发生仍显示原时刻', () => {
+  process.env.TZ = 'Asia/Shanghai';
+  const item = reminder({ date: '2026-09-07', repeat: 'weekly' });
+  const planned = new Date('2026-09-07T09:00:00');
+  const now = planned.getTime() + 1_000;
+  const timing = { plannedAt: planned.toISOString() };
+  assert.equal(u.effectiveDateIso(item, now, timing), '2026-09-14');
+  assert.equal(
+    u.effectiveDeadline(item, now, { ...timing, pending: true }).getTime(),
+    planned.getTime(),
+  );
 });
 
 test('提醒可设为近屿，单次完成后暂时移出近屿和面板', () => {
