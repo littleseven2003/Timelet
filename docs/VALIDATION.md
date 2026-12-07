@@ -1,5 +1,35 @@
 # Timelet 界面与可靠性验收记录
 
+## 2026-12-04 P2-E macOS 提醒回归
+
+代码基线 `61605c6`，验证分支 `fix/reminder-regression`。P2-B（`6008a2f`）、P2-C（`9bf6a1b`）和 P2-D（`61605c6`）均已合入本地 `main`。本机为 macOS 26.6.2（25G83）、Apple Silicon。
+
+### 工程验证
+
+通过 `pnpm install --frozen-lockfile`、`pnpm lint`、`pnpm test`（15/15）、`pnpm build`、`pnpm check:desktop`、`cargo fmt --check`、`cargo clippy --locked --all-targets -- -D warnings` 及 `cargo test --locked --lib`（78/78）。本次修改的 4 份 Markdown 均通过 Prettier。全仓 Prettier 另报告基线已有的 `docs/UI_REFERENCE.html` 与 `src-tauri/icons/Timelet.icon/icon.json` 格式差异。
+
+`pnpm bundle:mac` 在允许调用磁盘映像服务后通过，生成正式标识 `com.littleseven.timelet` 的 arm64 Release APP 与 DMG（`src-tauri/target/release/bundle/macos/Timelet.app`、`src-tauri/target/release/bundle/dmg/Timelet_0.1.0_aarch64.dmg`）。`hdiutil verify` 确认 DMG 校验有效。本次产物沿用项目的跳过分发签名配置。
+
+### 隔离数据回归
+
+以 `temp/p2-e/entries.v2.fixture.json` 为样本启动独立 arm64 调试 APP。两条示例条目及近屿选择保留，`entries.json` 自动升级到版本 3，条目通知保持关闭，发生记录为空。`entries.v2.backup.json` 与原样本逐字节相同。Rust 测试另覆盖常规写入不轮换独立备份和备份失败保护。
+
+显式回退已实际执行：结束测试 APP，另存 v3 快照后将备份原子复制回 `entries.json`。取自 `7493ee0` 的 v2 存储读取器拒绝 v3，成功读回恢复后的两条条目及近屿。再次启动独立 APP 会重新迁移；复验确认 v3 内容一致，独立备份的内容、inode 和修改时间均保持一致。自动测试仅启动隔离包进程，系统授权与通知操作留待下列实机验收。
+
+### 项目所有者实机验收待办（2026-12-07 复核）
+
+从 Finder / 独立应用包运行 `temp/p2-e/Timelet P2-E Regression.app`。测试副本标识为 `com.littleseven.timelet.regression.p2e`，数据位于 `~/Library/Application Support/com.littleseven.timelet.regression.p2e/`。实机系统为 macOS 26.6.2（25G83）、Apple Silicon，通知样式为横幅。
+
+实测附加发现：`--no-sign` 产物仅含链接器 ad-hoc 签名且 `Info.plist=not bound`，首次请求通知权限返回 `UNErrorDomain error 1`；对隔离测试包执行本地临时签名（`codesign --force --deep --sign -`）绑定 `Info.plist` 与资源后，系统授权弹窗与通知投递均正常。
+
+- [x] 首次启动后，在主窗口设置的“提醒与通知”点击“请求通知权限”，确认此时才出现系统授权弹窗，且弹窗显示测试副本名称（`“Timelet P2-E Regression” 通知`）。
+- [x] 选择拒绝并核对设置显示受限；让一条提醒到点（`拒绝权限测试` 13:07），确认条目仍待处理（`pending`、`通知提交失败`）。点击“打开系统通知设置”跳转并重新允许测试副本，返回主窗口后状态刷新为“已授权（横幅已开启）”，新建提醒正常到点。
+- [x] 主窗口前台（`前台通知测试` 13:47）与关闭主窗口时（`关窗循环测试` 13:51）各触发一条通知，确认关窗后菜单栏和调度仍正常运行（`delivery: "submitted"`）。
+- [x] 分别展开实际通知，点“完成”（`关窗循环测试`）和“稍后提醒”（`前台通知测试`）。核对主窗口与 `entries.json`：循环提醒仅完成本次（`status: "completed"`），次日计划（`2026-12-08 13:51`）保留，「已完成」计数 +1；稍后按默认 10 分钟重发一次（`14:01:58`）。关窗状态下点击通知正文（`暂停恢复测试`），确认自动拉起主窗口并定位打开对应条目。
+- [x] 稍后一条提醒并开启全局暂停（15 分钟），在两个截止时间前退出并重开测试副本，核对稍后时间与暂停截止时间均保留。暂停期间（14:01）无新增通知，手动点击“恢复提醒”后到期条目立即投递且无重复。
+- [x] 分别归档（`前台通知测试`）和删除（`关窗循环测试`）提醒，核对通知中心中的相关通知已自动撤回，`entries.json` 中对应 `occurrences` 已清理，无后续通知。
+- [ ] 补测专注模式、睡眠唤醒和保存失败后的界面恢复路径。最低 macOS 12 的运行及分发签名/公证留在发布验收。
+
 ## 2026-10-19 P2-B 提醒数据模型基础
 
 P2-A 已以 `7493ee0` 整合并推送主干，合并树与验收功能分支一致，原短期分支已安全删除。当前 `feat/reminder-storage` 只增加已批准的 chrono 直接依赖及 `reminders.rs` 数据模型，不改变原有条目文件协议、读取路径、启动行为或通知功能。

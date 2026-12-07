@@ -1,6 +1,6 @@
 # 时屿体验升级与功能补齐计划
 
-主干基线为 `0.1.0`。M4 已以 `223ea39` 按 macOS 优先范围合入，Windows 开发、远程构建及手动验收暂缓。P2-A（`7493ee0`）与 P2-B（`schema_version: 3` 迁移与提醒事务）均已合入主干，下一阶段为 P2-C 后台调度与动作。实机结果和剩余验收见 [VALIDATION.md](VALIDATION.md)。
+主干基线为 `0.1.0`。M4 已以 `223ea39` 按 macOS 优先范围合入，Windows 开发、远程构建及手动验收暂缓。P2-A 至 P2-D 已合入主干，P2-E 为 macOS 独立数据回归、打包和实机验收。实机结果和剩余验收见 [VALIDATION.md](VALIDATION.md#2026-12-04-p2-e-macos-提醒回归)。
 
 ## 1. 目标与范围
 
@@ -434,4 +434,14 @@ P2-A 使用 `feat/macos-notifications`，后续从主干依次开展数据、调
 
 ### 23.8 P2-B 数据与迁移（已完成并合入）
 
-基线为 P2-A 整合节点 `7493ee0`，分支 `feat/reminder-storage`。先复用锁定的 chrono 0.4.45，启用 std、clock、serde 并关闭默认的非必要特性；`reminders.rs` 定义通知规则、发生记录、投递状态与全局暂停状态。随后完成持久化层严格 `v2 → v3` 迁移与永久不覆盖 `entries.v2.backup.json` 保护（`42063c0`）、版本 3 存储与单锁提醒事务（`d8a72ba`）及前端类型与 API 契约同步（`4372622`）。工程检查（`pnpm lint`、`pnpm test` 10/10、`pnpm build`、`cargo fmt --check`、`cargo clippy --locked --all-targets -- -D warnings` 与 `cargo test --locked --lib` 51/51）全部通过并已整合主干；下一步切出 `feat/reminder-scheduler` 实施 P2-C 后台调度与动作。
+基线为 P2-A 整合节点 `7493ee0`，分支 `feat/reminder-storage`。先复用锁定的 chrono 0.4.45，启用 std、clock、serde 并关闭默认的非必要特性；`reminders.rs` 定义通知规则、发生记录、投递状态与全局暂停状态。随后完成持久化层严格 `v2 → v3` 迁移与永久不覆盖 `entries.v2.backup.json` 保护（`42063c0`）、版本 3 存储与单锁提醒事务（`d8a72ba`）及前端类型与 API 契约同步（`4372622`）。工程检查（`pnpm lint`、`pnpm test` 10/10、`pnpm build`、`cargo fmt --check`、`cargo clippy --locked --all-targets -- -D warnings` 与 `cargo test --locked --lib` 51/51）在该阶段全部通过，以 `6008a2f` 整合主干。
+
+### 23.9 P2-C 与 P2-D（已完成并合入）
+
+P2-C 以 `9bf6a1b` 合入。单常驻后台任务通过持久化发生标识处理去重与系统通知核对，接入完成、撤销、稍后、暂停和过期动作保护。
+
+P2-D 以 `61605c6` 合入。主窗口与快捷面板共享提醒动作，主窗口提供提醒及已完成视图，设置读取通知权限并提供申请及恢复入口，编辑器通过后端预览发生时间。日期分区、搜索、近屿与快捷面板选择规则均已接入提醒。
+
+### 23.10 P2-E macOS 回归（核心实机验收完成）
+
+本地构建使用独立应用标识与合成数据验证迁移、备份与显式回退，同时构建正式标识 Release APP/DMG。2026-12-07 已在 macOS 26.6.2（Apple Silicon）上完成隔离测试包（`codesign --force --deep --sign -` 绑定 `Info.plist`）的 6 项核心实机交互验收（授权弹窗、拒绝与系统设置恢复、前台与关窗通知、通知内完成/稍后/正文定位、全局暂停与重启保留、归档/删除撤回）；专注模式、睡眠唤醒、保存失败恢复以及 macOS 12 / 分发签名公证保留为发布前验收，详见 [P2-E 验收清单](VALIDATION.md#2026-12-04-p2-e-macos-提醒回归)。
