@@ -368,3 +368,133 @@ test('提醒占用面板限额，逾期待处理保留，近屿和归档不重�
     ['pending', '0', '1', '2'],
   );
 });
+
+const scheduled = (local) => ({
+  localDate: local.slice(0, 10),
+  plannedAt: new Date(local).toISOString(),
+});
+
+test('时线沿用分组、类型与关键词筛选，当日排序忽略置顶和手动顺序', () => {
+  const now = Date.parse('2026-09-07T08:00');
+  const items = [
+    entry({ id: 'late', groupId: 'g', time: '16:30', pinned: true, sortIndex: 0 }),
+    entry({ id: 'tie-b', groupId: 'g', time: '10:00', sortIndex: 1 }),
+    entry({ id: 'tie-a', groupId: 'g', time: '10:00', sortIndex: 2 }),
+    entry({ id: 'outside-group', time: '09:00' }),
+    entry({ id: 'wrong-type', groupId: 'g', entryType: 'reminder', time: '09:00' }),
+  ];
+  const filtered = u.filterEntries(items, 'countdown', '海边', {
+    groupId: 'g',
+    groupNames: new Map([['g', '海边旅行']]),
+  });
+  const { days } = u.timelineGroups(filtered, now);
+  assert.deepEqual(
+    days.map(({ date, today, items }) => [date, today, items.map((e) => e.id)]),
+    [['2026-09-07', true, ['tie-a', 'tie-b', 'late']]],
+  );
+  assert.deepEqual(
+    items.map((item) => item.id),
+    ['late', 'tie-b', 'tie-a', 'outside-group', 'wrong-type'],
+  );
+});
+
+test('时线按实际发生日分组，已开始的正数日进入历时，未来正数日保留在日期线上', () => {
+  const now = Date.parse('2026-09-07T10:00');
+  const snoozed = reminder({ id: 'snoozed', date: '2026-09-06', time: '22:00' });
+  const timing = { pending: true, plannedAt: scheduled('2026-09-07T13:00').plannedAt };
+  const elapsed = entry({ id: 'elapsed', entryType: 'elapsed', date: '2026-09-01' });
+  const future = entry({ id: 'future', entryType: 'elapsed', date: '2026-09-07', time: '14:00' });
+  const past = entry({ id: 'past', date: '2026-09-05' });
+  const loop = entry({ id: 'loop', date: '2026-09-06', repeat: 'weekly', time: '09:00' });
+  const { days, elapsed: ongoing } = u.timelineGroups(
+    [loop, future, elapsed, past, snoozed],
+    now,
+    (item) => (item.id === snoozed.id ? timing : undefined),
+  );
+  assert.equal(days[1].date, u.effectiveDateIso(snoozed, now, timing));
+  assert.deepEqual(
+    days.map((day) => day.items.map((item) => item.id)),
+    [['past'], ['snoozed', 'future'], ['loop']],
+  );
+  assert.deepEqual(ongoing, [elapsed]);
+});
+
+test('单次倒数按自然日共享进度，并显示后端下一阶段提醒', () => {
+  const item = entry({
+    date: '2026-09-09',
+    createdAt: scheduled('2026-09-01T17:00').plannedAt,
+    notification: { countdownStages: true },
+  });
+  const now = Date.parse('2026-09-05T08:00');
+  const next = scheduled('2026-09-08T09:00');
+  const range = u.timelineProgress(item, now, undefined, next);
+  assert.equal(range.progress, 0.5);
+  assert.equal(range.progress, u.entryProgress(item, now).progress);
+  assert.equal(u.dateIso(range.start), '2026-09-01');
+  assert.equal(u.dateIso(range.end), '2026-09-09');
+  assert.equal(range.stage.toISOString(), next.plannedAt);
+  assert.equal(
+    u.timelineProgress(item, now, undefined, scheduled('2026-09-09T09:00')).stage,
+    undefined,
+  );
+});
+
+test('循环区间以已有发生时间为终点，首次循环以创建时间为下限', () => {
+  const item = entry({
+    date: '2026-09-01',
+    time: '16:00',
+    repeat: 'daily',
+    createdAt: scheduled('2026-09-06T20:00').plannedAt,
+  });
+  const now = Date.parse('2026-09-07T12:00');
+  const timing = { plannedAt: scheduled('2026-09-08T16:00').plannedAt };
+  const range = u.timelineProgress(item, now, timing);
+  assert.equal(range.start.getTime(), Date.parse('2026-09-07T16:00'));
+  assert.equal(range.end.getTime(), u.effectiveDeadline(item, now, timing).getTime());
+  assert.equal(range.progress, 0);
+  const first = u.timelineProgress(item, now);
+  assert.equal(first.start.getTime(), Date.parse('2026-09-06T20:00'));
+  assert.equal(first.progress, 0.8);
+});
+
+test('正数里程碑终点沿用后端的闰日周年和整百天计划', () => {
+  const now = Date.parse('2025-02-27T18:00');
+  const anchor = entry({ entryType: 'elapsed', date: '2024-02-29' });
+  const anniversary = { ...anchor, notification: { anniversary: true } };
+  const hundredDays = { ...anchor, notification: { hundredDays: true } };
+  const year = u.timelineProgress(anniversary, now, undefined, scheduled('2025-02-28T09:00'));
+  const hundred = u.timelineProgress(hundredDays, now, undefined, scheduled('2025-04-04T09:00'));
+  assert.equal(year.progress, 364 / 365);
+  assert.equal(u.dateIso(year.end), '2025-02-28');
+  assert.equal(hundred.progress, 364 / 400);
+  assert.equal(u.dateIso(hundred.start), anchor.date);
+  const timed = { ...anniversary, time: '09:00' };
+  const endpoint = scheduled('2025-02-28T09:00');
+  const timedRange = u.timelineProgress(timed, now, undefined, endpoint);
+  assert.equal(timedRange.end.toISOString(), endpoint.plannedAt);
+  assert.equal(
+    timedRange.progress,
+    (now - timedRange.start.getTime()) /
+      (Date.parse(endpoint.plannedAt) - timedRange.start.getTime()),
+  );
+});
+
+test('时线无有效区间时省略进度，过期的调度结果不能充当下一里程碑', () => {
+  const now = Date.parse('2026-09-07T12:00');
+  const next = scheduled('2026-09-08T09:00');
+  const elapsed = entry({
+    entryType: 'elapsed',
+    date: '2026-06-01',
+    notification: { hundredDays: true },
+  });
+  assert.equal(u.timelineProgress(reminder({ repeat: 'daily' }), now, undefined, next), null);
+  assert.equal(u.timelineProgress(entry({ archived: true }), now), null);
+  assert.equal(u.timelineProgress(entry({ date: '2026-09-06' }), now), null);
+  assert.equal(
+    u.timelineProgress(entry({ createdAt: scheduled('2026-09-07T01:00').plannedAt }), now),
+    null,
+  );
+  assert.equal(u.timelineProgress(elapsed, now), null);
+  assert.equal(u.timelineProgress(elapsed, now, undefined, scheduled('2026-09-07T09:00')), null);
+  assert.equal(u.timelineProgress({ ...elapsed, date: '2026-09-08' }, now, undefined, next), null);
+});

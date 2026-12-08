@@ -295,6 +295,16 @@ export default {
     undoConflict: 'This entry already exists. No content was overwritten.',
     copySuffix: ' (copy)',
     copied: 'Copy created',
+    timeline: {
+      view: 'View',
+      list: 'List',
+      timeline: 'Timeline',
+      start: 'Start · {date}',
+      end: 'End · {date}',
+      milestone: 'Next milestone · {date}',
+      progress: 'Progress for {name}',
+      stage: 'Next stage reminder · {date}',
+    },
     reorder: 'Reorder',
     autoOrder: 'Restore automatic grouping',
     orderHint:
