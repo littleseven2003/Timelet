@@ -316,6 +316,25 @@ export default {
     clearSearch: 'Clear search',
   },
   settings: {
+    tray: {
+      group: 'Menu bar / system tray',
+      mode: 'Numeric display',
+      icon: 'Icon only',
+      recent: 'Most recently updated entry',
+      specific: 'Specific entry',
+      entry: 'Entry to display',
+      choose: 'Choose an entry',
+      entriesError: 'Could not load entries to choose from.',
+      platform: {
+        mac: 'The number appears beside the menu bar icon.',
+        windows: 'Hover over the tray icon to see the number.',
+        icon: 'The tray shows the icon on this platform.',
+      },
+      fallback: {
+        archived: 'The selected entry was archived. The tray now shows only the icon.',
+        missing: 'The selected entry was deleted or is missing. The tray now shows only the icon.',
+      },
+    },
     groupGeneral: 'General',
     groupAppearance: 'Appearance',
     theme: 'Theme',

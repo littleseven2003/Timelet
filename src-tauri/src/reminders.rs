@@ -304,6 +304,30 @@ impl ScheduleSeries {
     }
 }
 
+// 条目本身的目标时刻独立于通知提前量、权限及投递状态。
+pub(crate) fn entry_deadline<Tz: TimeZone>(
+    entry: &crate::storage::Entry,
+    now: DateTime<Utc>,
+    tz: &Tz,
+) -> Option<DateTime<Utc>> {
+    let anchor = NaiveDate::parse_from_str(&entry.date, "%Y-%m-%d").ok()?;
+    let time = parse_entry_time(entry.time.as_deref()?)?;
+    if let Some(repeat) = entry.repeat.as_deref() {
+        let series = ScheduleSeries {
+            anchor,
+            time,
+            repeat: Some(RepeatKind::parse(repeat)?),
+            lead_days: 0,
+            skip_anchor: false,
+        };
+        series
+            .find(now, DateTime::<Utc>::MIN_UTC, tz, true)
+            .map(|next| next.planned_at)
+    } else {
+        resolve_local(tz, anchor, time)
+    }
+}
+
 /// 预览与调度使用同一个计划。相同 UTC 时刻的不同来源合并为一个发生。
 pub(crate) fn calculate_schedule<Tz: TimeZone>(
     entry: &crate::storage::Entry,

@@ -3,6 +3,8 @@ import { computed, onMounted, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { disable, enable, isEnabled } from '@tauri-apps/plugin-autostart';
 import { useSettings } from '../composables/useSettings';
+import { useEntries } from '../composables/useEntries';
+import { selectableTrayEntries, specificTrayDisplay } from '../utils/trayDisplay';
 import { useReminders } from '../composables/useReminders';
 import type { AppSettings, ThemeMode } from '../api/settings';
 import SegmentedControl from './SegmentedControl.vue';
@@ -18,6 +20,42 @@ const {
   openNotificationSettings,
   refreshPermission,
 } = useReminders();
+const { entries, loaded: entriesLoaded, error: entriesError, reload: reloadEntries } = useEntries();
+const choosingEntry = ref(false);
+const trayEntries = computed(() => selectableTrayEntries(entries.value));
+const canChooseEntry = computed(
+  () => entriesLoaded.value && !entriesError.value && trayEntries.value.length > 0,
+);
+const trayPlatform = /Mac/i.test(navigator.platform)
+  ? 'mac'
+  : /Win/i.test(navigator.platform)
+    ? 'windows'
+    : 'icon';
+const trayMode = computed(() =>
+  choosingEntry.value ? 'specific' : settings.value.trayDisplay.mode,
+);
+const trayEntryId = computed(() => {
+  const display = settings.value.trayDisplay;
+  return display.mode === 'specific' ? display.entryId : '';
+});
+
+function changeTrayMode(event: Event) {
+  const select = event.target as HTMLSelectElement;
+  const mode = select.value;
+  select.value = trayMode.value;
+  choosingEntry.value = mode === 'specific';
+  if (mode === 'icon' || mode === 'recent') void save({ trayDisplay: { mode } });
+}
+
+async function changeTrayEntry(event: Event) {
+  const select = event.target as HTMLSelectElement;
+  const display = specificTrayDisplay(trayEntries.value, select.value);
+  select.value = trayEntryId.value;
+  if (!display) return;
+  await save({ trayDisplay: display });
+  choosingEntry.value = false;
+}
+
 const actionError = ref('');
 const message = ref('');
 const launchEnabled = ref(false);
@@ -126,6 +164,56 @@ async function toggleLaunch(enabled: boolean) {
           aria-labelledby="panel-limit-label"
           @update:model-value="save({ panelLimit: Number($event) })"
         />
+      </div>
+    </fieldset>
+    <fieldset :disabled="disabled">
+      <legend>{{ t('settings.tray.group') }}</legend>
+      <div class="settings-row">
+        <span>
+          <label for="tray-mode"
+            ><strong>{{ t('settings.tray.mode') }}</strong></label
+          >
+          <small id="tray-platform">{{ t(`settings.tray.platform.${trayPlatform}`) }}</small>
+          <small v-if="settings.trayFallback" role="status">
+            {{ t(`settings.tray.fallback.${settings.trayFallback}`) }}
+          </small>
+        </span>
+        <select
+          id="tray-mode"
+          class="text-input tray-select"
+          aria-describedby="tray-platform"
+          :value="trayMode"
+          @change="changeTrayMode"
+        >
+          <option value="icon">{{ t('settings.tray.icon') }}</option>
+          <option value="recent">{{ t('settings.tray.recent') }}</option>
+          <option value="specific" :disabled="!canChooseEntry">
+            {{ t('settings.tray.specific') }}
+          </option>
+        </select>
+      </div>
+      <div v-if="trayMode === 'specific'" class="settings-row">
+        <span>
+          <label for="tray-entry"
+            ><strong>{{ t('settings.tray.entry') }}</strong></label
+          >
+        </span>
+        <select
+          id="tray-entry"
+          class="text-input tray-select"
+          :value="trayEntryId"
+          :disabled="!canChooseEntry"
+          @change="changeTrayEntry"
+        >
+          <option value="" disabled>{{ t('settings.tray.choose') }}</option>
+          <option v-for="entry in trayEntries" :key="entry.id" :value="entry.id">
+            {{ entry.name }}
+          </option>
+        </select>
+      </div>
+      <div v-if="entriesError" class="error-notice" role="alert">
+        {{ t('settings.tray.entriesError') }}
+        <button class="btn" type="button" @click="reloadEntries">{{ t('common.retry') }}</button>
       </div>
     </fieldset>
     <fieldset :disabled="disabled">
@@ -239,6 +327,11 @@ legend {
   color: var(--ts-text-2);
   font-size: 11px;
   line-height: 1.7;
+}
+.tray-select {
+  max-width: 100%;
+  min-height: 36px;
+  width: 190px;
 }
 .saved {
   color: var(--ts-teal);

@@ -20,6 +20,13 @@ const BLUR_RACE_WINDOW: Duration = Duration::from_millis(250);
 #[derive(Default)]
 struct PanelBlurState(Mutex<Option<Instant>>);
 
+pub(crate) fn default_tooltip(app: &AppHandle) -> String {
+    format!(
+        "{}（时屿）",
+        app.config().product_name.as_deref().unwrap_or("Timelet")
+    )
+}
+
 pub fn init(app: &AppHandle) -> tauri::Result<()> {
     #[cfg(target_os = "windows")]
     app.manage(MainWindowOpenLock::default());
@@ -32,13 +39,10 @@ pub fn init(app: &AppHandle) -> tauri::Result<()> {
     let quit = MenuItem::with_id(app, "quit", "退出 Timelet", true, None::<&str>)?;
     let menu = Menu::with_items(app, &[&open_main_item, &quit])?;
 
-    let builder = TrayIconBuilder::with_id("main-tray")
+    let builder = TrayIconBuilder::with_id(crate::tray_display::TRAY_ID)
         // 托盘使用独立的黑色字形图标：实底应用图标作模板渲染会变成色块
         .icon(tauri::include_image!("icons/tray.png"))
-        .tooltip(format!(
-            "{}（时屿）",
-            app.config().product_name.as_deref().unwrap_or("Timelet")
-        ))
+        .tooltip(default_tooltip(app))
         .menu(&menu)
         .show_menu_on_left_click(false)
         .on_menu_event(|app, event| {
@@ -66,7 +70,7 @@ pub fn init(app: &AppHandle) -> tauri::Result<()> {
     let builder = builder.icon_as_template(true);
 
     builder.build(app)?;
-    Ok(())
+    crate::tray_display::start(app)
 }
 
 // 面板右键菜单选中的条目 id：菜单事件在全局处理器中消费
