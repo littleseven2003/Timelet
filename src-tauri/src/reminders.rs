@@ -547,6 +547,7 @@ mod tests {
             }),
             display_unit: None,
             note: None,
+            group_id: None,
             pinned: false,
             sort_index: None,
             archived: None,
