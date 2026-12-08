@@ -36,7 +36,6 @@ function endpoint(date: Date, timed: boolean) {
 
 <template>
   <div v-if="sections.length" class="timeline">
-    <p class="timeline__hint">{{ t('config.timeline.hint') }}</p>
     <section
       v-for="section in sections"
       :key="section.date ?? 'elapsed'"
@@ -95,11 +94,6 @@ function endpoint(date: Date, timed: boolean) {
 <style scoped>
 .timeline {
   max-width: 54rem;
-}
-.timeline__hint {
-  margin: 0 0 20px;
-  color: var(--ts-text-2);
-  font-size: 12px;
 }
 .timeline__section {
   position: relative;

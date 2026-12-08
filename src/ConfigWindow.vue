@@ -661,23 +661,6 @@ onBeforeUnmount(() => {
           </div>
         </header>
         <div class="list-toolbar">
-          <div
-            v-if="!orderDraft"
-            class="view-switch"
-            role="group"
-            :aria-label="t('config.timeline.view')"
-          >
-            <button
-              v-for="option in ['list', 'timeline'] as const"
-              :key="option"
-              class="btn btn--quiet"
-              type="button"
-              :aria-pressed="view === option"
-              @click="switchView(option)"
-            >
-              {{ t(`config.timeline.${option}`) }}
-            </button>
-          </div>
           <label class="search"
             ><InterfaceSymbol name="search" /><input
               v-model="search"
@@ -702,6 +685,23 @@ onBeforeUnmount(() => {
           >
             {{ t('config.autoOrder') }}
           </button>
+          <div
+            v-if="!orderDraft"
+            class="view-switch"
+            role="group"
+            :aria-label="t('config.timeline.view')"
+          >
+            <button
+              v-for="option in ['list', 'timeline'] as const"
+              :key="option"
+              class="view-switch__option"
+              type="button"
+              :aria-pressed="view === option"
+              @click="switchView(option)"
+            >
+              {{ t(`config.timeline.${option}`) }}
+            </button>
+          </div>
         </div>
         <template v-if="orderDraft">
           <p class="order-hint">{{ t('config.orderHint') }}</p>
@@ -1026,13 +1026,34 @@ nav {
   display: inline-flex;
   align-items: center;
   gap: 2px;
-  padding: 2px;
-  border: 1px solid var(--ts-line);
-  border-radius: 8px;
+  padding: 3px;
+  margin-left: auto;
+  background: var(--ts-hover);
+  border-radius: 9px;
+  flex-shrink: 0;
 }
-.view-switch .btn[aria-pressed='true'] {
-  color: var(--ts-blue);
-  background: var(--ts-focus);
+.view-switch__option {
+  border: 0;
+  background: transparent;
+  color: var(--ts-text-2);
+  border-radius: 6px;
+  padding: 5px 11px;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.25;
+  cursor: pointer;
+  transition:
+    background-color 0.15s ease,
+    color 0.15s ease,
+    box-shadow 0.15s ease;
+}
+.view-switch__option:hover:not([aria-pressed='true']) {
+  color: var(--ts-text-1);
+}
+.view-switch__option[aria-pressed='true'] {
+  color: var(--ts-text-1);
+  background: var(--ts-surface);
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.08);
 }
 .search {
   display: flex;

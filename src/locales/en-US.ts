@@ -299,7 +299,6 @@ export default {
       view: 'View',
       list: 'List',
       timeline: 'Timeline',
-      hint: 'Entries are ordered by date. Spacing between dates does not represent duration.',
       start: 'Start · {date}',
       end: 'End · {date}',
       milestone: 'Next milestone · {date}',

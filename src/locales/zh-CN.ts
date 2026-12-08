@@ -295,7 +295,6 @@ export default {
       view: '浏览方式',
       list: '列表',
       timeline: '时线',
-      hint: '按日期排列，节点间距不代表时长。',
       start: '起点 · {date}',
       end: '终点 · {date}',
       milestone: '下一里程碑 · {date}',
