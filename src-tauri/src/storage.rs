@@ -3,7 +3,7 @@ use crate::persistence::{DataFile, Document};
 use crate::reminders::Occurrence;
 use crate::reminders::{NotificationRule, OccurrenceStatus, ReminderState, RepeatKind};
 
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, SecondsFormat, Utc};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager, State};
 
@@ -34,6 +34,9 @@ pub struct Entry {
     pub display_unit: Option<String>,
     // 选填备注，面板悬停时展示
     pub note: Option<String>,
+    // 可选分组引用；删除分组时清空，旧文件缺失表示未分组
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group_id: Option<String>,
     pub pinned: bool,
     // 手动排序值（拖拽后生成），缺失表示按自动规则排序
     pub sort_index: Option<i64>,
@@ -54,6 +57,13 @@ fn deserialize_repeat<'de, D: serde::Deserializer<'de>>(
     })
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct EntryGroup {
+    pub id: String,
+    pub name: String,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Store {
@@ -65,6 +75,9 @@ struct Store {
     )]
     near_isle_entry_id: Option<String>,
     entries: Vec<Entry>,
+    // 分组是版本 3 的可选增量：旧文件缺失时按空列表处理
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    groups: Vec<EntryGroup>,
     // 提醒运行状态是版本 3 的必需字段；新文件总会写入，旧文件只经迁移生成
     #[serde(rename = "reminderState")]
     reminder_state: ReminderState,
@@ -76,6 +89,7 @@ impl Default for Store {
             schema_version: SCHEMA_VERSION,
             near_isle_entry_id: None,
             entries: Vec::new(),
+            groups: Vec::new(),
             reminder_state: ReminderState::default(),
         }
     }
@@ -122,6 +136,7 @@ impl V2Entry {
             notification: None,
             display_unit: self.display_unit,
             note: self.note,
+            group_id: None,
             pinned: self.pinned,
             sort_index: self.sort_index,
             archived: self.archived,
@@ -182,6 +197,7 @@ impl From<V2Store> for Store {
                 .into_iter()
                 .map(V2Entry::into_entry)
                 .collect(),
+            groups: Vec::new(),
             reminder_state: ReminderState::default(),
         }
     }
@@ -194,6 +210,26 @@ impl Document for Store {
                 "不支持的数据版本 {}，请使用兼容版本打开",
                 self.schema_version
             ));
+        }
+        let mut group_ids = std::collections::HashSet::new();
+        let mut group_names = std::collections::HashSet::new();
+        for group in &self.groups {
+            if group.id.trim().is_empty()
+                || group.id.contains('\0')
+                || !group_ids.insert(group.id.as_str())
+            {
+                return Err("分组标识为空或重复".into());
+            }
+            if group.name.is_empty() || group.name != group.name.trim() || group.name.contains('\0')
+            {
+                return Err(format!(
+                    "分组「{}」的名称不能为空或包含首尾空白",
+                    group.name
+                ));
+            }
+            if !group_names.insert(group.name.to_lowercase()) {
+                return Err(format!("分组名称「{}」重复", group.name));
+            }
         }
         let mut ids = std::collections::HashSet::new();
         for entry in &self.entries {
@@ -229,6 +265,11 @@ impl Document for Store {
                     || ((rule.anniversary || rule.hundred_days) && entry.entry_type != "elapsed")
                 {
                     return Err(format!("条目「{}」的提醒规则与类型不匹配", entry.name));
+                }
+            }
+            if let Some(group_id) = &entry.group_id {
+                if !group_ids.contains(group_id.as_str()) {
+                    return Err(format!("条目「{}」引用的分组不存在", entry.name));
                 }
             }
         }
@@ -687,19 +728,114 @@ impl Store {
         true
     }
 
+    fn create_group(&mut self, name: &str) -> Result<(), String> {
+        let name = name.trim();
+        if name.is_empty() || name.contains('\0') {
+            return Err("请填写有效的分组名称".into());
+        }
+        let name_key = name.to_lowercase();
+        if self
+            .groups
+            .iter()
+            .any(|group| group.name.to_lowercase() == name_key)
+        {
+            return Err("分组名称已存在".into());
+        }
+        self.groups.push(EntryGroup {
+            id: self.new_group_id(),
+            name: name.to_string(),
+        });
+        Ok(())
+    }
+
+    fn rename_group(&mut self, id: &str, name: &str, expected_name: &str) -> Result<(), String> {
+        let name = name.trim();
+        if name.is_empty() || name.contains('\0') {
+            return Err("请填写有效的分组名称".into());
+        }
+        let index = self
+            .groups
+            .iter()
+            .position(|group| group.id == id)
+            .ok_or_else(|| "分组不存在，可能已在另一窗口删除".to_string())?;
+        if self.groups[index].name != expected_name {
+            return Err("分组已在另一窗口变化，请刷新后重试".into());
+        }
+        let name_key = name.to_lowercase();
+        let duplicate = self
+            .groups
+            .iter()
+            .enumerate()
+            .any(|(other, group)| other != index && group.name.to_lowercase() == name_key);
+        if duplicate {
+            return Err("分组名称已存在".into());
+        }
+        self.groups[index].name = name.to_string();
+        Ok(())
+    }
+
+    fn delete_group(&mut self, id: &str, expected_name: &str) -> Result<(), String> {
+        let index = self
+            .groups
+            .iter()
+            .position(|group| group.id == id)
+            .ok_or_else(|| "分组不存在，可能已在另一窗口删除".to_string())?;
+        if self.groups[index].name != expected_name {
+            return Err("分组已在另一窗口变化，请刷新后重试".into());
+        }
+        self.groups.remove(index);
+        // 分组删除只解除引用，不删除条目或通知；批量推进时间戳让旧草稿全部失效。
+        let now = Utc::now();
+        for entry in &mut self.entries {
+            if entry.group_id.as_deref() == Some(id) {
+                entry.group_id = None;
+                entry.updated_at = next_updated_at(&entry.updated_at, now);
+            }
+        }
+        Ok(())
+    }
+
+    fn new_group_id(&self) -> String {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static SEQUENCE: AtomicU64 = AtomicU64::new(0);
+        loop {
+            let id = format!(
+                "group:{}:{}:{}",
+                std::process::id(),
+                Utc::now().timestamp_millis(),
+                SEQUENCE.fetch_add(1, Ordering::Relaxed)
+            );
+            if !self.groups.iter().any(|group| group.id == id) {
+                return id;
+            }
+        }
+    }
+
     fn snapshot(&self) -> EntrySnapshot {
         EntrySnapshot {
             entries: self.entries.clone(),
+            groups: self.groups.clone(),
             near_isle_entry_id: self.near_isle_entry_id.clone(),
             reminder_state: self.reminder_state.clone(),
         }
     }
 }
 
+// 乐观锁按条目比较，时间戳须超过当前条目的版本，即使旧时间戳晚于系统时钟。
+fn next_updated_at(current: &str, now: DateTime<Utc>) -> String {
+    DateTime::parse_from_rfc3339(current)
+        .ok()
+        .and_then(|previous| DateTime::from_timestamp_millis(previous.timestamp_millis() + 1))
+        .map_or(now, |previous| previous.max(now))
+        .to_rfc3339_opts(SecondsFormat::Millis, true)
+}
+
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct EntrySnapshot {
     pub(crate) entries: Vec<Entry>,
+    // 始终返回数组；旧文件没有分组时为空列表
+    pub(crate) groups: Vec<EntryGroup>,
     pub(crate) near_isle_entry_id: Option<String>,
     pub(crate) reminder_state: ReminderState,
 }
@@ -828,6 +964,19 @@ impl EntryStore {
     pub fn resume(&self) -> Result<bool, String> {
         self.0.change_if(|store| Ok(store.resume()))
     }
+
+    pub fn group_create(&self, name: &str) -> Result<(), String> {
+        self.0.change(|store| store.create_group(name))
+    }
+
+    pub fn group_rename(&self, id: &str, name: &str, expected_name: &str) -> Result<(), String> {
+        self.0
+            .change(|store| store.rename_group(id, name, expected_name))
+    }
+
+    pub fn group_delete(&self, id: &str, expected_name: &str) -> Result<(), String> {
+        self.0.change(|store| store.delete_group(id, expected_name))
+    }
 }
 
 pub fn init(app: &AppHandle) -> tauri::Result<()> {
@@ -885,6 +1034,42 @@ pub fn entry_set_near_isle(
     id: Option<String>,
 ) -> Result<(), String> {
     state.0.change(|store| store.set_near_isle(id))?;
+    notify_changed(&app);
+    Ok(())
+}
+
+#[tauri::command]
+pub fn group_create(
+    app: AppHandle,
+    state: State<'_, EntryStore>,
+    name: String,
+) -> Result<(), String> {
+    state.group_create(&name)?;
+    notify_changed(&app);
+    Ok(())
+}
+
+#[tauri::command]
+pub fn group_rename(
+    app: AppHandle,
+    state: State<'_, EntryStore>,
+    id: String,
+    name: String,
+    expected_name: String,
+) -> Result<(), String> {
+    state.group_rename(&id, &name, &expected_name)?;
+    notify_changed(&app);
+    Ok(())
+}
+
+#[tauri::command]
+pub fn group_delete(
+    app: AppHandle,
+    state: State<'_, EntryStore>,
+    id: String,
+    expected_name: String,
+) -> Result<(), String> {
+    state.group_delete(&id, &expected_name)?;
     notify_changed(&app);
     Ok(())
 }
@@ -957,6 +1142,7 @@ mod tests {
             }),
             display_unit: None,
             note: None,
+            group_id: None,
             pinned: false,
             sort_index: None,
             archived: None,
@@ -974,6 +1160,7 @@ mod tests {
             schema_version: SCHEMA_VERSION,
             near_isle_entry_id: None,
             entries: vec![entry],
+            groups: Vec::new(),
             reminder_state: ReminderState::default(),
         };
         assert!(store.record_occurrence(occurrence).unwrap());
@@ -1243,6 +1430,7 @@ mod tests {
             schema_version: SCHEMA_VERSION,
             near_isle_entry_id: None,
             entries: vec![reminder_entry()],
+            groups: Vec::new(),
             reminder_state: ReminderState::default(),
         };
         let other = Entry {
@@ -1996,5 +2184,229 @@ mod tests {
             snapshot.reminder_state.occurrences[0].delivery,
             DeliveryStatus::Pending
         );
+    }
+
+    #[test]
+    fn old_v3_files_without_groups_load_and_snapshot_always_returns_a_groups_array() {
+        let fixture = Fixture::new();
+        let raw = r##"{"schema_version":3,"reminderState":{"pausedUntil":null,"occurrences":[]},"entries":[{"id":"a","name":"日期","entryType":"countdown","date":"2026-09-01","pinned":false,"createdAt":"old","updatedAt":"new"}]}"##;
+        fs::write(fixture.path(ENTRIES_FILE), raw).unwrap();
+
+        let store = fixture.file().read().unwrap();
+        assert!(store.groups.is_empty());
+        assert_eq!(store.entries[0].group_id, None);
+        let snapshot = serde_json::to_value(store.snapshot()).unwrap();
+        assert_eq!(snapshot["groups"], serde_json::json!([]));
+        assert!(snapshot["entries"][0].get("groupId").is_none());
+        // 纯读取不迁移、不改写旧版本 3 文件。
+        assert_eq!(fs::read_to_string(fixture.path(ENTRIES_FILE)).unwrap(), raw);
+
+        let mut edit = store.entries[0].clone();
+        edit.name = "更名".into();
+        fixture
+            .file()
+            .change(|store| store.upsert(edit, Some("new"), None))
+            .unwrap();
+        let updated = fixture.file().read().unwrap();
+        assert_eq!(updated.schema_version, 3);
+        assert_eq!(updated.entries[0].name, "更名");
+        assert!(updated.groups.is_empty());
+    }
+
+    #[test]
+    fn group_crud_trims_names_and_rejects_blank_or_case_insensitive_duplicates() {
+        let mut store = Store::default();
+        store.create_group(" 工作 ").unwrap();
+        let id = store.groups[0].id.clone();
+        assert_eq!(store.groups[0].name, "工作");
+        assert!(!id.trim().is_empty());
+        assert!(store.create_group("工作").is_err());
+        assert!(store.create_group("  WORK  ").is_ok());
+        assert!(store.create_group("work").is_err());
+        assert!(store.create_group("   ").is_err());
+        assert!(store.create_group("a\0b").is_err());
+
+        assert!(store.rename_group(&id, " 个人 ", "工作").is_ok());
+        assert_eq!(store.groups[0].name, "个人");
+        assert!(store.rename_group(&id, "work", "个人").is_err());
+        assert!(store.rename_group(&id, "  ", "个人").is_err());
+        // expectedName 是乐观锁：旧名称不能再改名。
+        assert!(store.rename_group(&id, "新名字", "旧名字").is_err());
+        assert_eq!(store.groups[0].name, "个人");
+        assert!(store.rename_group("missing", "另一个", "不存在").is_err());
+        assert!(store.delete_group(&id, "旧名字").is_err());
+        assert_eq!(store.groups.len(), 2);
+        assert!(store.validate().is_ok());
+
+        store.delete_group(&id, "个人").unwrap();
+        assert_eq!(store.groups.len(), 1);
+        assert!(store.delete_group(&id, "个人").is_err());
+        assert!(store.validate().is_ok());
+    }
+
+    #[test]
+    fn group_validation_rejects_invalid_names_ids_and_dangling_references() {
+        let group = EntryGroup {
+            id: "g1".into(),
+            name: "工作".into(),
+        };
+        let mut entry = reminder_entry();
+        entry.group_id = Some("g1".into());
+        let base = Store {
+            groups: vec![group.clone()],
+            entries: vec![entry],
+            ..Store::default()
+        };
+        assert!(base.validate().is_ok());
+
+        let mut dangling = base.clone();
+        dangling.entries[0].group_id = Some("missing".into());
+        assert!(dangling.validate().is_err());
+
+        let mut blank_id = base.clone();
+        blank_id.groups[0].id = " ".into();
+        assert!(blank_id.validate().is_err());
+
+        let mut duplicate_id = base.clone();
+        duplicate_id.groups.push(EntryGroup {
+            id: "g1".into(),
+            name: "个人".into(),
+        });
+        assert!(duplicate_id.validate().is_err());
+
+        let mut duplicate_name = base.clone();
+        duplicate_name.groups.push(EntryGroup {
+            id: "g2".into(),
+            name: "工作".into(),
+        });
+        assert!(duplicate_name.validate().is_err());
+
+        let mut duplicate_case = base.clone();
+        duplicate_case.groups[0].name = "work".into();
+        duplicate_case.groups.push(EntryGroup {
+            id: "g2".into(),
+            name: "WORK".into(),
+        });
+        assert!(duplicate_case.validate().is_err());
+
+        let mut blank_name = base.clone();
+        blank_name.groups[0].name = "  ".into();
+        assert!(blank_name.validate().is_err());
+
+        let mut untrimmed = base.clone();
+        untrimmed.groups[0].name = " 工作 ".into();
+        assert!(untrimmed.validate().is_err());
+    }
+
+    #[test]
+    fn deleting_a_group_clears_active_and_archived_entries_and_advances_timestamps() {
+        let group = EntryGroup {
+            id: "g1".into(),
+            name: "工作".into(),
+        };
+        let mut active = reminder_entry();
+        active.group_id = Some("g1".into());
+        active.updated_at = "2999-01-01T00:00:00Z".into();
+        let stale = active.clone();
+        let notification = active.notification.clone();
+
+        let mut archived = Entry {
+            id: "archived".into(),
+            name: "归档条目".into(),
+            archived: Some(true),
+            group_id: Some("g1".into()),
+            updated_at: "2999-01-01T00:00:00Z".into(),
+            ..reminder_entry()
+        };
+        archived.notification = None;
+
+        let mut untouched = reminder_entry();
+        untouched.id = "other".into();
+        untouched.name = "未分组".into();
+        untouched.updated_at = "keep".into();
+
+        let mut store = Store {
+            groups: vec![group],
+            entries: vec![active, archived, untouched],
+            ..Store::default()
+        };
+        store
+            .record_occurrence(occurrence("r", "rev-1", "2026-10-20T09:00:00Z"))
+            .unwrap();
+
+        store.delete_group("g1", "工作").unwrap();
+        assert!(store.groups.is_empty());
+        assert_eq!(store.entries[0].group_id, None);
+        assert_eq!(store.entries[1].group_id, None);
+        assert_eq!(store.entries[2].group_id, None);
+        assert_eq!(store.entries[1].archived, Some(true));
+        assert_eq!(store.entries[0].notification, notification);
+        assert_eq!(store.entries[1].notification, None);
+        assert_eq!(store.entries[2].updated_at, "keep");
+        // 删除分组不清理提醒状态，仍属于条目的通知规则与发生记录保持有效。
+        assert_eq!(store.reminder_state.occurrences.len(), 1);
+        assert!(store.validate().is_ok());
+
+        let first: DateTime<Utc> = DateTime::parse_from_rfc3339(&store.entries[0].updated_at)
+            .unwrap()
+            .into();
+        let second: DateTime<Utc> = DateTime::parse_from_rfc3339(&store.entries[1].updated_at)
+            .unwrap()
+            .into();
+        assert!(first > instant("2999-01-01T00:00:00Z"));
+        assert!(second > instant("2999-01-01T00:00:00Z"));
+        assert_eq!(store.entries[0].updated_at.len(), 24);
+        assert!(store.entries[0].updated_at.ends_with(".001Z"));
+        assert!(store.entries[1].updated_at.ends_with(".001Z"));
+        assert!(store
+            .upsert(stale, Some("2999-01-01T00:00:00Z"), None)
+            .is_err());
+    }
+
+    #[test]
+    fn group_store_operations_use_one_transaction_and_keep_stale_names_unwritten() {
+        let fixture = Fixture::new();
+        let path = fixture.path(ENTRIES_FILE);
+        let store = EntryStore::new(path.clone());
+        store.group_create(" 工作 ").unwrap();
+
+        let created = store.list().unwrap();
+        assert_eq!(created.groups.len(), 1);
+        assert_eq!(created.groups[0].name, "工作");
+        let id = created.groups[0].id.clone();
+
+        let before = fs::read(&path).unwrap();
+        assert!(store.group_rename(&id, "个人", "旧名字").is_err());
+        assert_eq!(fs::read(&path).unwrap(), before);
+        assert!(store.group_create("工作").is_err());
+        assert_eq!(fs::read(&path).unwrap(), before);
+
+        store.group_rename(&id, " 个人 ", "工作").unwrap();
+        let renamed = store.list().unwrap();
+        assert_eq!(renamed.groups[0].name, "个人");
+
+        // 挂到分组上的条目通过同一个文件事务解除引用，通知规则保持不变。
+        store
+            .0
+            .change(|data| {
+                let mut entry = reminder_entry();
+                entry.group_id = Some(id.clone());
+                data.entries.push(entry);
+                Ok(())
+            })
+            .unwrap();
+        let before = fs::read(&path).unwrap();
+        assert!(store.group_delete(&id, "工作").is_err());
+        assert_eq!(fs::read(&path).unwrap(), before);
+        assert!(store.group_delete(&id, "不存在").is_err());
+        assert_eq!(fs::read(&path).unwrap(), before);
+
+        store.group_delete(&id, "个人").unwrap();
+        let snapshot = store.list().unwrap();
+        assert!(snapshot.groups.is_empty());
+        assert_eq!(snapshot.entries[0].group_id, None);
+        assert!(snapshot.entries[0].notification.is_some());
+        let raw: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        assert!(raw.get("groups").is_none());
     }
 }

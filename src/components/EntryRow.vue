@@ -11,6 +11,7 @@ import {
   isExpiredCountdown,
 } from '../utils/entries';
 import EntryTypeSymbol from './EntryTypeSymbol.vue';
+import InterfaceSymbol from './InterfaceSymbol.vue';
 import ReminderActions from './ReminderActions.vue';
 const props = defineProps<{
   entry: Entry;
@@ -19,6 +20,7 @@ const props = defineProps<{
   compact?: boolean;
   disabled?: boolean;
   nearIsle?: boolean;
+  groupName?: string;
 }>();
 defineEmits<{
   expand: [];
@@ -45,7 +47,9 @@ const typeLabels = {
 };
 const fullMeta = computed(
   () =>
-    `${t(typeLabels[props.entry.entryType])} · ${formatEntryScheduleMeta(props.entry, props.now, t, timing.value)}`,
+    `${t(typeLabels[props.entry.entryType])}${
+      !props.compact && props.groupName ? ` · ${props.groupName}` : ''
+    } · ${formatEntryScheduleMeta(props.entry, props.now, t, timing.value)}`,
 );
 const expired = computed(() => isExpiredCountdown(props.entry, props.now, timing.value));
 const status = computed(() => {

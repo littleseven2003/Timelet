@@ -18,6 +18,7 @@ import EntryEditor from './components/EntryEditor.vue';
 import ConfirmDialog from './components/ConfirmDialog.vue';
 import EntryTypeSymbol from './components/EntryTypeSymbol.vue';
 import InterfaceSymbol from './components/InterfaceSymbol.vue';
+import GroupManager from './components/GroupManager.vue';
 import SettingsSection from './components/SettingsSection.vue';
 import AboutSection from './components/AboutSection.vue';
 import appIcon from './assets/app-icon.png';
@@ -25,6 +26,7 @@ import appIcon from './assets/app-icon.png';
 const { t, locale } = useI18n();
 const {
   entries,
+  entryGroups,
   nearIsleEntryId,
   loaded,
   loading,
@@ -53,6 +55,7 @@ const now = useClock();
 type Nav = 'now' | EntryType | 'completed' | 'archive' | 'settings' | 'about';
 const nav = ref<Nav>('now');
 const search = ref('');
+const selectedGroupId = ref<string | null>(null);
 const expanded = ref<string | null>(null);
 const actionError = ref('');
 const message = ref('');
@@ -118,6 +121,9 @@ const today = computed(() =>
   }),
 );
 const isList = computed(() => !['completed', 'settings', 'about'].includes(nav.value));
+const groupNames = computed(
+  () => new Map(entryGroups.value.map((group) => [group.id, group.name])),
+);
 const filtered = computed(() => {
   const list =
     nav.value === 'archive' ? entries.value.filter((entry) => entry.archived) : active.value;
@@ -125,14 +131,26 @@ const filtered = computed(() => {
     nav.value === 'countdown' || nav.value === 'elapsed' || nav.value === 'reminder'
       ? nav.value
       : undefined;
-  return filterEntries(list, type, search.value);
+  return filterEntries(list, type, search.value, {
+    groupId: selectedGroupId.value ?? undefined,
+    groupNames: groupNames.value,
+  });
+});
+const emptyText = computed(() => {
+  if (search.value.trim()) return t('config.searchEmpty');
+  if (selectedGroupId.value) return t('config.groupEmpty');
+  return nav.value === 'archive' ? t('config.archiveEmpty') : t('config.emptyList');
 });
 const manual = computed(() => active.value.some((e) => e.sortIndex != null));
 const canOrder = computed(
-  () => nav.value === 'now' && !search.value.trim() && active.value.length > 1,
+  () =>
+    nav.value === 'now' &&
+    !search.value.trim() &&
+    !selectedGroupId.value &&
+    active.value.length > 1,
 );
 const featured = computed(() =>
-  nav.value === 'now' && !search.value.trim() && !orderDraft.value
+  nav.value === 'now' && !search.value.trim() && !selectedGroupId.value && !orderDraft.value
     ? featuredEntry(active.value, nearIsleEntryId.value, timingFor)
     : null,
 );
@@ -152,6 +170,9 @@ function focusEntry(id?: string) {
       : null;
     (target ?? document.querySelector<HTMLElement>('[data-create]'))?.focus();
   });
+}
+function groupNameFor(entry: Entry) {
+  return entry.groupId ? groupNames.value.get(entry.groupId) : undefined;
 }
 function resetContentScroll() {
   void nextTick(() => {
@@ -212,12 +233,25 @@ function leave(action: () => void | Promise<void>) {
     void action();
   }
 }
-function navigate(key: Nav) {
+function navigate(key: Nav, keepGroup = true) {
   leave(() => {
     nav.value = key;
     editing.value = null;
     orderDraft.value = null;
     search.value = '';
+    if (!keepGroup || !isList.value) selectedGroupId.value = null;
+    expanded.value = null;
+    actionError.value = '';
+    message.value = '';
+    undo.value = null;
+    resetContentScroll();
+  });
+}
+function selectGroup(id: string | null) {
+  if (selectedGroupId.value === id) return;
+  leave(() => {
+    if (id && !isList.value) nav.value = 'now';
+    selectedGroupId.value = id;
     expanded.value = null;
     actionError.value = '';
     message.value = '';
@@ -231,6 +265,7 @@ function beginEdit(entry?: Entry) {
     if (!isList.value || nav.value === 'archive') nav.value = 'now';
     isNew.value = !entry;
     editing.value = entry ? { ...entry } : createDraft();
+    if (!entry && selectedGroupId.value) editing.value.groupId = selectedGroupId.value;
     if (!entry && (nav.value === 'elapsed' || nav.value === 'reminder')) {
       editing.value.entryType = nav.value;
       if (nav.value === 'reminder') {
@@ -269,6 +304,8 @@ async function save(entry: Entry) {
     editing.value = null;
     undo.value = null;
     search.value = '';
+    if (selectedGroupId.value && entry.groupId !== selectedGroupId.value)
+      selectedGroupId.value = null;
     focusEntry(entry.id);
   }
 }
@@ -315,7 +352,8 @@ function askRemove(entry: Entry) {
       message.value = t('config.deleted');
       undo.value = async () => {
         if (entries.value.some((e) => e.id === entry.id)) throw new Error(t('config.undoConflict'));
-        await upsert(entry, undefined, wasNearIsle);
+        const groupId = groupNameFor(entry) ? entry.groupId : undefined;
+        await upsert({ ...entry, groupId }, undefined, wasNearIsle);
       };
       expanded.value = null;
       focusEntry();
@@ -384,6 +422,9 @@ async function resetOrder() {
     t('common.saved'),
   );
 }
+watch(groupNames, (names) => {
+  if (selectedGroupId.value && !names.has(selectedGroupId.value)) selectedGroupId.value = null;
+});
 watch(active, () => {
   if (orderDraft.value) {
     const current = active.value
@@ -401,7 +442,7 @@ watch(active, () => {
   }
 });
 function keydown(event: KeyboardEvent) {
-  if (event.key === 'Escape' && !pendingDialog.value) {
+  if (event.key === 'Escape' && !pendingDialog.value && !document.querySelector('dialog[open]')) {
     if (editing.value) cancelEdit();
     else if (expanded.value) closeReminder(expanded.value);
   }
@@ -424,7 +465,7 @@ async function consumePending() {
         message.value = t('config.draftKept');
         return;
       }
-      navigate('now');
+      navigate('now', false);
     } else if (action.kind === 'create') beginEdit();
     else {
       await reload();
@@ -502,6 +543,14 @@ onBeforeUnmount(() => {
           ><small>{{ counts[key] }}</small>
         </button>
       </nav>
+      <GroupManager
+        :groups="entryGroups"
+        :selected-id="selectedGroupId"
+        :disabled="
+          editing !== null || !!orderDraft || busy || !loaded || !!error || !!pendingDialog
+        "
+        @select="selectGroup"
+      />
       <nav class="nav-low" :aria-label="t('config.otherNavigation')">
         <button
           v-for="key in ['completed', 'archive', 'settings', 'about'] as const"
@@ -567,6 +616,7 @@ onBeforeUnmount(() => {
         v-model:near-isle="editingNearIsle"
         :is-new="isNew"
         :now="now"
+        :groups="entryGroups"
         :busy="busy"
         :blocked="!!error || !loaded"
         :error="actionError"
@@ -690,19 +740,16 @@ onBeforeUnmount(() => {
           <p v-if="!loaded && !error" class="empty" role="status">{{ t('common.loading') }}</p>
           <div v-else-if="loaded && !filtered.length && !error" class="empty">
             <InterfaceSymbol name="now" />
-            <p>
-              {{
-                t(
-                  search.trim()
-                    ? 'config.searchEmpty'
-                    : nav === 'archive'
-                      ? 'config.archiveEmpty'
-                      : 'config.emptyList',
-                )
-              }}
-            </p>
+            <p>{{ emptyText }}</p>
             <button v-if="search.trim()" class="btn" type="button" @click="search = ''">
               {{ t('config.clearSearch') }}</button
+            ><button
+              v-else-if="selectedGroupId"
+              class="btn"
+              type="button"
+              @click="selectGroup(null)"
+            >
+              {{ t('config.clearGroupFilter') }}</button
             ><button
               v-else-if="nav !== 'archive'"
               class="btn"
@@ -723,6 +770,7 @@ onBeforeUnmount(() => {
                 :now="now"
                 :expanded="expanded === entry.id"
                 :near-isle="nearIsleEntryId === entry.id"
+                :group-name="groupNameFor(entry)"
                 :disabled="busy || !!error"
                 @expand="toggleExpanded(entry.id)"
                 @completing="focusAfterCompletion(entry.id, $event)"

@@ -1,7 +1,13 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import type { DisplayUnit, Entry, ReminderSchedule, ScheduledTime } from '../types/entry';
+import type {
+  DisplayUnit,
+  Entry,
+  EntryGroup,
+  ReminderSchedule,
+  ScheduledTime,
+} from '../types/entry';
 import { previewReminder } from '../api/entries';
 import {
   formatEntryScheduleMeta,
@@ -20,6 +26,7 @@ const props = defineProps<{
   isNew: boolean;
   now: number;
   busy: boolean;
+  groups: EntryGroup[];
   blocked?: boolean;
   error?: string;
   nearIsleReplacement?: string;
@@ -45,6 +52,9 @@ const dateButton = ref<HTMLButtonElement>();
 const form = ref<HTMLFormElement>();
 const calendarOpen = ref(!draft.value.date);
 const validation = ref('');
+const missingGroup = computed(
+  () => !!draft.value.groupId && !props.groups.some((group) => group.id === draft.value.groupId),
+);
 const validTime = computed(() => /^([01]\d|2[0-3]):[0-5]\d$/.test(draft.value.time ?? ''));
 const validSchedule = computed(
   () =>
@@ -246,6 +256,12 @@ function changeRepeat(event: Event) {
   draft.value.repeat = value === 'none' ? undefined : (value as Entry['repeat']);
 }
 
+function changeGroup(event: Event) {
+  const value = (event.target as HTMLSelectElement).value;
+  draft.value.groupId = value || undefined;
+  validation.value = '';
+}
+
 function changeType(type: string) {
   if (type === draft.value.entryType) return;
   draft.value.entryType = type as Entry['entryType'];
@@ -276,6 +292,10 @@ function submit() {
   if (props.busy || props.blocked) return;
   if (!canSave.value) {
     validation.value = scheduleIssue.value || t('config.saveHint');
+    return;
+  }
+  if (missingGroup.value) {
+    validation.value = t('config.groupRemovedHint');
     return;
   }
   validation.value = '';
@@ -473,6 +493,23 @@ defineExpose({ submit: () => form.value?.requestSubmit() });
             :placeholder="t('config.notePlaceholder')"
           />
         </div>
+        <div v-if="groups.length || missingGroup" class="field">
+          <label for="entry-group">{{ t('config.fieldGroup') }}</label>
+          <select
+            id="entry-group"
+            class="text-input group-select"
+            :value="draft.groupId ?? ''"
+            @change="changeGroup"
+          >
+            <option value="">{{ t('config.noGroup') }}</option>
+            <option v-if="missingGroup" :value="draft.groupId" disabled>
+              {{ t('config.groupRemoved') }}
+            </option>
+            <option v-for="group in groups" :key="group.id" :value="group.id">
+              {{ group.name }}
+            </option>
+          </select>
+        </div>
       </details>
     </fieldset>
     <p v-if="error || validation" class="error-notice" role="alert">{{ error || validation }}</p>
@@ -551,6 +588,11 @@ fieldset {
   justify-self: start;
   width: auto;
   min-width: 168px;
+  padding: 8px 10px;
+  font-size: 12px;
+  cursor: pointer;
+}
+.group-select {
   padding: 8px 10px;
   font-size: 12px;
   cursor: pointer;

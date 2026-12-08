@@ -1,6 +1,7 @@
 import { invoke } from '@tauri-apps/api/core';
 import type {
   Entry,
+  EntryGroup,
   ReminderPermission,
   ReminderSchedule,
   ReminderSnapshot,
@@ -9,6 +10,7 @@ import type {
 
 export interface EntrySnapshot {
   entries: Entry[];
+  groups: EntryGroup[];
   /** 缺失或 null 表示未选择近屿，与 Rust Option 序列化一致 */
   nearIsleEntryId?: string | null;
   /** 后端随快照返回的提醒运行状态 */
@@ -21,6 +23,14 @@ export const saveEntry = (entry: Entry, expectedUpdatedAt?: string, nearIsle?: b
   invoke<void>('entry_save', { entry, expectedUpdatedAt, nearIsle });
 
 export const deleteEntry = (id: string) => invoke<void>('entry_delete', { id });
+
+export const createEntryGroup = (name: string) => invoke<void>('group_create', { name });
+
+export const renameEntryGroup = (id: string, name: string, expectedName: string) =>
+  invoke<void>('group_rename', { id, name, expectedName });
+
+export const deleteEntryGroup = (id: string, expectedName: string) =>
+  invoke<void>('group_delete', { id, expectedName });
 
 export const setNearIsleEntry = (id?: string) =>
   invoke<void>('entry_set_near_isle', { id: id ?? null });

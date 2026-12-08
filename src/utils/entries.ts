@@ -7,13 +7,22 @@ export interface EntryTiming {
 }
 export type TimingFor = (entry: Entry) => EntryTiming | undefined;
 
-export function filterEntries(entries: Entry[], type?: Entry['entryType'], search = ''): Entry[] {
+export function filterEntries(
+  entries: Entry[],
+  type?: Entry['entryType'],
+  search = '',
+  { groupId, groupNames }: { groupId?: string; groupNames?: ReadonlyMap<string, string> } = {},
+): Entry[] {
   const query = search.trim().toLocaleLowerCase();
-  return entries.filter(
-    (entry) =>
-      (!type || entry.entryType === type) &&
-      (!query || `${entry.name}\n${entry.note ?? ''}`.toLocaleLowerCase().includes(query)),
-  );
+  return entries.filter((entry) => {
+    if ((type && entry.entryType !== type) || (groupId && entry.groupId !== groupId)) return false;
+    if (!query) return true;
+    const groupName = entry.groupId ? groupNames?.get(entry.groupId) : undefined;
+    return (
+      `${entry.name}\n${entry.note ?? ''}`.toLocaleLowerCase().includes(query) ||
+      (groupName?.toLocaleLowerCase().includes(query) ?? false)
+    );
+  });
 }
 
 const DAY = 86_400_000;
