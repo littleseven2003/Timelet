@@ -1,4 +1,4 @@
-import type { DisplayUnit, Entry } from '../types/entry';
+import type { DisplayUnit, Entry, ScheduledTime } from '../types/entry';
 
 export interface EntryTiming {
   plannedAt?: string;
@@ -423,11 +423,7 @@ function repeatCycleStart(entry: Entry, end: Date, created: Date): Date {
 }
 
 // 有终点的倒数日使用真实区间；循环条目使用上一发生点到下一发生点的当前周期。
-export function entryProgress(
-  entry: Entry,
-  nowMs: number,
-  timing?: EntryTiming,
-): { progress: number; days: number; start: string; end: string } | null {
+function countdownProgress(entry: Entry, nowMs: number, timing?: EntryTiming) {
   if (entry.archived || entry.entryType !== 'countdown' || isExpiredCountdown(entry, nowMs, timing))
     return null;
   const created = new Date(entry.createdAt);
@@ -440,9 +436,80 @@ export function entryProgress(
   return {
     progress: Math.max(0, Math.min(1, passed / span)),
     days: daysBetween(new Date(nowMs), dateIso(end)),
-    start: dateIso(start),
-    end: dateIso(end),
+    start,
+    end,
   };
+}
+
+export function entryProgress(entry: Entry, nowMs: number, timing?: EntryTiming) {
+  const range = countdownProgress(entry, nowMs, timing);
+  if (!range) return null;
+  return { ...range, start: dateIso(range.start), end: dateIso(range.end) };
+}
+
+export function timelineGroups(entries: Entry[], nowMs: number, timingFor?: TimingFor) {
+  const today = dateIso(new Date(nowMs));
+  const groups = new Map<string, Entry[]>();
+  const elapsed: Entry[] = [];
+  const dated = entries
+    .map((entry) => ({ entry, occurrence: effectiveDeadline(entry, nowMs, timingFor?.(entry)) }))
+    .sort(
+      (a, b) =>
+        a.occurrence.getTime() - b.occurrence.getTime() || a.entry.id.localeCompare(b.entry.id),
+    );
+  for (const { entry, occurrence } of dated) {
+    const date = dateIso(occurrence);
+    if (entry.entryType === 'elapsed' && occurrence.getTime() <= nowMs) {
+      elapsed.push(entry);
+    } else {
+      const items = groups.get(date);
+      if (items) items.push(entry);
+      else groups.set(date, [entry]);
+    }
+  }
+  return {
+    days: Array.from(groups, ([date, items]) => ({ date, today: date === today, items })),
+    elapsed,
+  };
+}
+
+function elapsedMilestone(entry: Entry, nowMs: number, start: Date, next: Date | undefined) {
+  if (
+    (!entry.notification?.anniversary && !entry.notification?.hundredDays) ||
+    !next ||
+    dateIso(next) <= entry.date ||
+    nowMs < start.getTime()
+  )
+    return null;
+  const span = entry.time ? next.getTime() - start.getTime() : daysBetween(start, dateIso(next));
+  const passed = entry.time
+    ? nowMs - start.getTime()
+    : daysBetween(start, dateIso(new Date(nowMs)));
+  return { start, end: next, progress: passed / span };
+}
+
+export function timelineProgress(
+  entry: Entry,
+  nowMs: number,
+  timing?: EntryTiming,
+  next?: ScheduledTime | null,
+) {
+  if (entry.archived || !isValidDate(entry.date)) return null;
+  const planned = next ? new Date(next.plannedAt) : undefined;
+  const upcoming = planned && planned.getTime() >= nowMs ? planned : undefined;
+  const range =
+    entry.entryType === 'elapsed'
+      ? elapsedMilestone(entry, nowMs, entryDeadline(entry), upcoming)
+      : countdownProgress(entry, nowMs, timing);
+  if (!range) return null;
+  const stage =
+    entry.entryType === 'countdown' &&
+    entry.notification?.countdownStages &&
+    upcoming &&
+    dateIso(upcoming) < dateIso(range.end)
+      ? upcoming
+      : undefined;
+  return { start: range.start, end: range.end, progress: range.progress, stage };
 }
 
 export function featuredEntry(

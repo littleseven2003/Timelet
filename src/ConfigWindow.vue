@@ -13,6 +13,7 @@ import { featuredEntry, filterEntries, groupForConfig, sortEntries } from './uti
 import IslandAtmosphere from './components/IslandAtmosphere.vue';
 import FeaturedEntry from './components/FeaturedEntry.vue';
 import EntryRow from './components/EntryRow.vue';
+import TimelineView from './components/TimelineView.vue';
 import ReminderPause from './components/ReminderPause.vue';
 import EntryEditor from './components/EntryEditor.vue';
 import ConfirmDialog from './components/ConfirmDialog.vue';
@@ -55,6 +56,7 @@ const now = useClock();
 type Nav = 'now' | EntryType | 'completed' | 'archive' | 'settings' | 'about';
 const nav = ref<Nav>('now');
 const search = ref('');
+const view = ref<'list' | 'timeline'>('list');
 const selectedGroupId = ref<string | null>(null);
 const expanded = ref<string | null>(null);
 const actionError = ref('');
@@ -144,13 +146,18 @@ const emptyText = computed(() => {
 const manual = computed(() => active.value.some((e) => e.sortIndex != null));
 const canOrder = computed(
   () =>
+    view.value === 'list' &&
     nav.value === 'now' &&
     !search.value.trim() &&
     !selectedGroupId.value &&
     active.value.length > 1,
 );
 const featured = computed(() =>
-  nav.value === 'now' && !search.value.trim() && !selectedGroupId.value && !orderDraft.value
+  view.value === 'list' &&
+  nav.value === 'now' &&
+  !search.value.trim() &&
+  !selectedGroupId.value &&
+  !orderDraft.value
     ? featuredEntry(active.value, nearIsleEntryId.value, timingFor)
     : null,
 );
@@ -178,6 +185,12 @@ function resetContentScroll() {
   void nextTick(() => {
     if (mainContent.value) mainContent.value.scrollTop = 0;
   });
+}
+function switchView(next: typeof view.value) {
+  if (view.value === next) return;
+  view.value = next;
+  expanded.value = null;
+  resetContentScroll();
 }
 function toggleExpanded(id: string) {
   expanded.value = expanded.value === id ? null : id;
@@ -648,6 +661,23 @@ onBeforeUnmount(() => {
           </div>
         </header>
         <div class="list-toolbar">
+          <div
+            v-if="!orderDraft"
+            class="view-switch"
+            role="group"
+            :aria-label="t('config.timeline.view')"
+          >
+            <button
+              v-for="option in ['list', 'timeline'] as const"
+              :key="option"
+              class="btn btn--quiet"
+              type="button"
+              :aria-pressed="view === option"
+              @click="switchView(option)"
+            >
+              {{ t(`config.timeline.${option}`) }}
+            </button>
+          </div>
           <label class="search"
             ><InterfaceSymbol name="search" /><input
               v-model="search"
@@ -760,11 +790,9 @@ onBeforeUnmount(() => {
               {{ t('panel.createFirst') }}
             </button>
           </div>
-          <section v-for="group in groups" :key="group.key" class="entry-group">
-            <h2 v-if="group.key !== 'all'">{{ t(`config.groups.${group.key}`) }}</h2>
-            <ul>
+          <TimelineView v-if="view === 'timeline'" :entries="filtered" :now="now">
+            <template #default="{ entry }">
               <EntryRow
-                v-for="entry in group.items"
                 :key="entry.id"
                 :entry="entry"
                 :now="now"
@@ -784,8 +812,36 @@ onBeforeUnmount(() => {
                 "
                 @remove="askRemove(entry)"
               />
-            </ul>
-          </section>
+            </template>
+          </TimelineView>
+          <template v-else>
+            <section v-for="group in groups" :key="group.key" class="entry-group">
+              <h2 v-if="group.key !== 'all'">{{ t(`config.groups.${group.key}`) }}</h2>
+              <ul>
+                <EntryRow
+                  v-for="entry in group.items"
+                  :key="entry.id"
+                  :entry="entry"
+                  :now="now"
+                  :expanded="expanded === entry.id"
+                  :near-isle="nearIsleEntryId === entry.id"
+                  :group-name="groupNameFor(entry)"
+                  :disabled="busy || !!error"
+                  @expand="toggleExpanded(entry.id)"
+                  @completing="focusAfterCompletion(entry.id, $event)"
+                  @edit="beginEdit(entry)"
+                  @pin="togglePin(entry)"
+                  @near-isle="toggleNearIsle(entry)"
+                  @archive="setArchived(entry, true)"
+                  @restore="setArchived(entry, false)"
+                  @duplicate="
+                    run(() => duplicate(entry.id, t('config.copySuffix')), t('config.copied'))
+                  "
+                  @remove="askRemove(entry)"
+                />
+              </ul>
+            </section>
+          </template>
         </template>
         <footer v-if="loaded" class="list-count">
           {{ filtered.length }} {{ t('config.entriesUnit') }}
@@ -965,6 +1021,18 @@ nav {
   gap: 7px;
   margin-bottom: 20px;
   flex-wrap: wrap;
+}
+.view-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--ts-line);
+  border-radius: 8px;
+}
+.view-switch .btn[aria-pressed='true'] {
+  color: var(--ts-blue);
+  background: var(--ts-focus);
 }
 .search {
   display: flex;
