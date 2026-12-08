@@ -67,6 +67,11 @@ export interface ReminderPermission {
   notificationCenterEnabled: boolean;
 }
 
+export interface EntryGroup {
+  id: string;
+  name: string;
+}
+
 export interface Entry {
   id: string;
   name: string;
@@ -82,6 +87,8 @@ export interface Entry {
   displayUnit?: DisplayUnit;
   /** 选填备注，面板悬停时展示 */
   note?: string;
+  /** 缺失表示未分组 */
+  groupId?: string;
   /** 手动排序值（拖拽后生成），缺失表示按自动规则排序 */
   sortIndex?: number;
   /** 归档后离开活动视图，可恢复；缺失表示活动条目 */

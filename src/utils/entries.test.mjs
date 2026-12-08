@@ -258,6 +258,34 @@ test('提醒筛选可匹配标题和备注，并排除其它类型', () => {
   ]);
 });
 
+test('按组名搜索可与类型及分组筛选叠加', () => {
+  const work = reminder({ id: 'work', groupId: 'a' });
+  const personal = reminder({ id: 'personal', groupId: 'b', note: 'Team notes' });
+  const countdown = entry({ id: 'countdown', groupId: 'a' });
+  const ungrouped = reminder({ id: 'ungrouped' });
+  const entries = [work, personal, countdown, ungrouped];
+  const groupNames = new Map([
+    ['a', 'Team'],
+    ['b', 'Personal'],
+  ]);
+  assert.deepEqual(u.filterEntries(entries, 'reminder', ' TEAM ', { groupNames }), [
+    work,
+    personal,
+  ]);
+  assert.deepEqual(u.filterEntries(entries, 'reminder', 'team', { groupId: 'a', groupNames }), [
+    work,
+  ]);
+  assert.deepEqual(u.filterEntries(entries, undefined, '', { groupId: 'a' }), [work, countdown]);
+  groupNames.set('a', 'Design');
+  assert.deepEqual(u.filterEntries(entries, undefined, 'design', { groupNames }), [
+    work,
+    countdown,
+  ]);
+  assert.deepEqual(u.filterEntries(entries, undefined, 'team', { groupNames: new Map() }), [
+    personal,
+  ]);
+});
+
 test('待处理提醒先于置顶条目且加入此时分区，手动顺序保持有效', () => {
   const now = new Date('2026-09-08T10:00:00').getTime();
   const pending = reminder({ id: 'pending', sortIndex: 2 });

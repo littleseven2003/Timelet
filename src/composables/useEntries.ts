@@ -1,15 +1,19 @@
 import { computed, onMounted, onBeforeUnmount, ref } from 'vue';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
-import type { Entry } from '../types/entry';
+import type { Entry, EntryGroup } from '../types/entry';
 import {
+  createEntryGroup,
   deleteEntry,
+  deleteEntryGroup,
   listEntries,
+  renameEntryGroup,
   reorderEntries,
   saveEntry,
   setNearIsleEntry,
 } from '../api/entries';
 
 const entries = ref<Entry[]>([]);
+const entryGroups = ref<EntryGroup[]>([]);
 const nearIsleEntryId = ref<string | null>(null);
 const loaded = ref(false);
 const loading = ref(false);
@@ -29,6 +33,7 @@ async function reload() {
     const result = await listEntries();
     if (version !== request) return;
     entries.value = result.entries;
+    entryGroups.value = result.groups;
     nearIsleEntryId.value = result.nearIsleEntryId ?? null;
     loaded.value = true;
     loadError.value = '';
@@ -129,6 +134,12 @@ export function useEntries() {
   };
   return {
     entries,
+    entryGroups,
+    createGroup: (name: string) => mutate(() => createEntryGroup(name)),
+    renameGroup: (id: string, name: string, expectedName: string) =>
+      mutate(() => renameEntryGroup(id, name, expectedName)),
+    deleteGroup: (id: string, expectedName: string) =>
+      mutate(() => deleteEntryGroup(id, expectedName)),
     nearIsleEntryId,
     loaded,
     loading,
