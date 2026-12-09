@@ -148,6 +148,15 @@ export default {
       unbundled: 'Launch the macOS app bundle to use system notifications.',
     },
   },
+  entryTemplates: {
+    label: 'Use a template',
+    project: 'Project milestone',
+    anniversary: 'Anniversary',
+    payday: 'Payday reminder',
+    notificationsOff: 'Turn on notifications to get system reminders.',
+    permissionRequired:
+      'Notifications are off. Check system notification permissions in Timelet Settings and try again.',
+  },
   config: {
     typeReminder: 'Reminders',
     nav: {

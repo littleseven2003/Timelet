@@ -145,6 +145,14 @@ export default {
       unbundled: '请在 macOS 应用包中使用系统通知。',
     },
   },
+  entryTemplates: {
+    label: '套用模板',
+    project: '项目节点',
+    anniversary: '纪念日',
+    payday: '发薪提醒',
+    notificationsOff: '开启通知后才能收到系统提醒。',
+    permissionRequired: '通知保持关闭。请在 Timelet 设置中检查系统通知权限，再试一次。',
+  },
   config: {
     typeReminder: '提醒',
     nav: {
