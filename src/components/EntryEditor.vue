@@ -8,13 +8,19 @@ import type {
   ReminderSchedule,
   ScheduledTime,
 } from '../types/entry';
-import { previewReminder } from '../api/entries';
+import { getReminderPermission, previewReminder } from '../api/entries';
 import {
   formatEntryScheduleMeta,
   formatEntryText,
   isValidDate,
   parseLocalDate,
 } from '../utils/entries';
+import {
+  applyEntryTemplate,
+  canEnableTemplateNotification,
+  entryTemplates,
+  type EntryTemplate,
+} from '../utils/entryTemplates';
 import DateTimePicker from './DateTimePicker.vue';
 import EntryTypeSymbol from './EntryTypeSymbol.vue';
 import SegmentedControl from './SegmentedControl.vue';
@@ -52,6 +58,9 @@ const dateButton = ref<HTMLButtonElement>();
 const form = ref<HTMLFormElement>();
 const calendarOpen = ref(!draft.value.date);
 const validation = ref('');
+const appliedTemplate = ref<EntryTemplate>();
+const checkingPermission = ref(false);
+const permissionRequired = ref(false);
 const missingGroup = computed(
   () => !!draft.value.groupId && !props.groups.some((group) => group.id === draft.value.groupId),
 );
@@ -241,9 +250,29 @@ function clearNotificationOptions(type: Entry['entryType']) {
   draft.value.notification = next;
 }
 
-function toggleNotification(enabled: boolean) {
+function applyTemplate(template: EntryTemplate) {
+  draft.value = applyEntryTemplate(
+    draft.value,
+    template,
+    t(`entryTemplates.${template}`),
+    props.now,
+  );
+  appliedTemplate.value = template;
+  permissionRequired.value = false;
+  validation.value = '';
+  calendarOpen.value = false;
+}
+
+async function toggleNotification(enabled: boolean) {
   if (enabled) {
-    draft.value.notification = newNotificationRule();
+    const entry = draft.value;
+    if (appliedTemplate.value) {
+      checkingPermission.value = true;
+      permissionRequired.value = !(await canEnableTemplateNotification(getReminderPermission));
+      checkingPermission.value = false;
+      if (permissionRequired.value) return;
+    }
+    entry.notification = newNotificationRule();
     return;
   }
   // 关闭一个原本已启用的规则时写 null；原本就没有规则时恢复为空，
@@ -270,7 +299,11 @@ function changeType(type: string) {
   if (type === 'reminder') {
     if (!validTime.value) draft.value.time = '09:00';
     // 新建或从其他类型切换为提醒时默认开启；编辑既有提醒时尊重其已保存的开关。
-    if (!draft.value.notification && (props.isNew || original.entryType !== 'reminder')) {
+    if (
+      !appliedTemplate.value &&
+      !draft.value.notification &&
+      (props.isNew || original.entryType !== 'reminder')
+    ) {
       draft.value.notification = newNotificationRule();
     }
     calendarOpen.value = true;
@@ -289,7 +322,7 @@ function chooseDate(date: string) {
   }
 }
 function submit() {
-  if (props.busy || props.blocked) return;
+  if (props.busy || props.blocked || checkingPermission.value) return;
   if (!canSave.value) {
     validation.value = scheduleIssue.value || t('config.saveHint');
     return;
@@ -321,7 +354,21 @@ defineExpose({ submit: () => form.value?.requestSubmit() });
       <span class="eyebrow">TIMELET</span>
       <h1>{{ t(isNew ? 'config.addEntry' : 'config.editEntry') }}</h1>
     </header>
-    <fieldset :disabled="busy">
+    <fieldset :disabled="busy || checkingPermission">
+      <div v-if="isNew" class="field">
+        <span id="entry-templates-label">{{ t('entryTemplates.label') }}</span>
+        <div class="template-actions" role="group" aria-labelledby="entry-templates-label">
+          <button
+            v-for="template in entryTemplates"
+            :key="template"
+            type="button"
+            class="btn"
+            @click="applyTemplate(template)"
+          >
+            {{ t(`entryTemplates.${template}`) }}
+          </button>
+        </div>
+      </div>
       <div class="field">
         <span id="type-label">{{ t('config.fieldType') }}</span
         ><SegmentedControl
@@ -404,6 +451,13 @@ defineExpose({ submit: () => form.value?.requestSubmit() });
           <ToggleSwitch :model-value="notificationOn" @update:model-value="toggleNotification" />
         </label>
         <small v-if="notificationOn && notificationHint">{{ notificationHint }}</small>
+        <small v-else-if="checkingPermission" role="status">{{ t('common.loading') }}</small>
+        <small v-else-if="permissionRequired" class="field-hint" role="status">
+          {{ t('entryTemplates.permissionRequired') }}
+        </small>
+        <small v-else-if="appliedTemplate === 'payday' && !notificationOn" class="field-hint">
+          {{ t('entryTemplates.notificationsOff') }}
+        </small>
       </div>
       <div class="semantic-preview" aria-live="polite">
         <EntryTypeSymbol :type="draft.entryType" />
@@ -517,7 +571,11 @@ defineExpose({ submit: () => form.value?.requestSubmit() });
       <small>{{ scheduleIssue || t('config.saveHint') }}</small
       ><button class="btn" type="button" :disabled="busy" @click="emit('cancel')">
         {{ t('config.cancel') }}</button
-      ><button class="btn btn--primary" type="submit" :disabled="busy || blocked || !canSave">
+      ><button
+        class="btn btn--primary"
+        type="submit"
+        :disabled="busy || blocked || checkingPermission || !canSave"
+      >
         {{ busy ? t('common.saving') : t(isNew ? 'config.createEntry' : 'config.saveChanges') }}
       </button>
     </footer>
@@ -561,6 +619,11 @@ fieldset {
 .title-input {
   font-size: 18px;
   padding: 12px;
+}
+.template-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
 }
 .inline-field {
   display: flex;
