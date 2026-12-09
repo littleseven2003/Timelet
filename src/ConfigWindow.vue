@@ -561,14 +561,6 @@ onBeforeUnmount(() => {
           ><small>{{ counts[key] }}</small>
         </button>
       </nav>
-      <GroupManager
-        :groups="entryGroups"
-        :selected-id="selectedGroupId"
-        :disabled="
-          editing !== null || !!orderDraft || busy || !loaded || !!error || !!pendingDialog
-        "
-        @select="selectGroup"
-      />
       <nav class="nav-low" :aria-label="t('config.otherNavigation')">
         <button
           v-for="key in ['completed', 'archive', 'settings', 'about'] as const"
@@ -672,8 +664,18 @@ onBeforeUnmount(() => {
               :aria-label="t('config.searchPlaceholder')"
               :placeholder="t('config.searchPlaceholder')"
               type="search"
-              :disabled="!!orderDraft" /></label
-          ><button
+              :disabled="!!orderDraft"
+            />
+          </label>
+          <GroupManager
+            v-if="!orderDraft"
+            :key="nav"
+            :groups="entryGroups"
+            :selected-id="selectedGroupId"
+            :disabled="busy || !loaded || !!error || !!pendingDialog"
+            @select="selectGroup"
+          />
+          <button
             v-if="canOrder && !orderDraft"
             class="btn btn--quiet"
             type="button"
@@ -911,6 +913,7 @@ onBeforeUnmount(() => {
   position: relative;
   display: grid;
   grid-template-columns: 146px minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
   height: 100dvh;
   min-height: 320px;
   background: var(--ts-surface);
@@ -930,7 +933,7 @@ onBeforeUnmount(() => {
   display: flex;
   gap: 8px;
   align-items: center;
-  margin: 0 6px 35px;
+  margin: 0 6px 24px;
 }
 .brand img {
   width: 29px;
@@ -954,7 +957,7 @@ nav {
 }
 .nav-low {
   margin-top: auto;
-  padding-top: 40px;
+  padding-top: 20px;
 }
 .nav-item {
   display: flex;

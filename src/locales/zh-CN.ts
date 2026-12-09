@@ -203,7 +203,7 @@ export default {
       elapsed: '历时 · 持续计数',
       past: '已过去',
     },
-    groupsHeading: '岛群 · 分组',
+    groupsHeading: '分组',
     groupManager: {
       manage: '管理分组',
       create: '新建分组',
