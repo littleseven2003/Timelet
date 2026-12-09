@@ -6,6 +6,7 @@ mod scheduler;
 mod settings;
 mod storage;
 mod tray;
+mod tray_display;
 
 #[cfg(target_os = "macos")]
 pub mod notifications;

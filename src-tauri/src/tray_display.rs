@@ -1,0 +1,267 @@
+use std::sync::mpsc::{self, RecvTimeoutError, SyncSender};
+use std::time::Duration;
+
+use chrono::{DateTime, Local, NaiveDate, TimeZone, Utc};
+use tauri::{AppHandle, Listener, Manager};
+
+use crate::reminders::entry_deadline;
+use crate::settings::{self, TrayDisplay};
+use crate::storage::Entry;
+
+pub(crate) const TRAY_ID: &str = "main-tray";
+const TICK: Duration = Duration::from_secs(1);
+const RETRY: Duration = Duration::from_secs(30);
+
+struct Refresh(SyncSender<()>);
+
+pub(crate) fn start(app: &AppHandle) -> tauri::Result<()> {
+    let (sender, receiver) = mpsc::sync_channel(1);
+    app.manage(Refresh(sender));
+    for event in ["entries-changed", "settings-changed"] {
+        let handle = app.clone();
+        app.listen(event, move |_| {
+            let _ = handle.state::<Refresh>().0.try_send(());
+        });
+    }
+
+    let app = app.clone();
+    std::thread::Builder::new()
+        .name("timelet-tray".into())
+        .spawn(move || {
+            let Some(tray) = app.tray_by_id(TRAY_ID) else {
+                return;
+            };
+            let mut applied = None;
+            loop {
+                let entry = match settings::tray_snapshot(&app) {
+                    Ok((settings, entries)) => select_entry(&settings.tray_display, entries),
+                    Err(error) => {
+                        eprintln!("读取菜单栏设置或条目失败：{error}");
+                        None
+                    }
+                };
+
+                loop {
+                    let summary = entry
+                        .as_ref()
+                        .and_then(|entry| summarize(entry, Utc::now(), &Local));
+                    let display = platform_display(std::env::consts::OS, summary.as_deref());
+                    if applied.as_ref() != Some(&display) {
+                        let result = match &display {
+                            // 当前 macOS 实现收到 None 时会保留旧标题，清空需传空字符串。
+                            PlatformDisplay::Title(title) => tray.set_title(Some(title)),
+                            PlatformDisplay::Tooltip(summary) => {
+                                let base = super::tray::default_tooltip(&app);
+                                let tooltip = match summary {
+                                    Some(summary) => format!("{base} · {summary}"),
+                                    None => base,
+                                };
+                                tray.set_tooltip(Some(tooltip))
+                            }
+                            PlatformDisplay::Icon => Ok(()),
+                        };
+                        if let Err(error) = result {
+                            eprintln!("刷新菜单栏显示失败：{error}");
+                        } else {
+                            applied = Some(display);
+                        }
+                    }
+
+                    let wait = if entry.is_some() { TICK } else { RETRY };
+                    match receiver.recv_timeout(wait) {
+                        Ok(()) => break,
+                        Err(RecvTimeoutError::Timeout) if entry.is_none() => break,
+                        Err(RecvTimeoutError::Timeout) => {}
+                        Err(RecvTimeoutError::Disconnected) => return,
+                    }
+                }
+            }
+        })?;
+    Ok(())
+}
+
+fn select_entry(display: &TrayDisplay, entries: Vec<Entry>) -> Option<Entry> {
+    let mut active = entries
+        .into_iter()
+        .filter(|entry| entry.archived != Some(true));
+    match display {
+        TrayDisplay::Icon => None,
+        TrayDisplay::Specific { entry_id } => active.find(|entry| &entry.id == entry_id),
+        TrayDisplay::Recent => active.max_by(|a, b| {
+            let updated = |entry: &Entry| DateTime::parse_from_rfc3339(&entry.updated_at).ok();
+            updated(a).cmp(&updated(b)).then_with(|| b.id.cmp(&a.id))
+        }),
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum PlatformDisplay {
+    Title(String),
+    Tooltip(Option<String>),
+    Icon,
+}
+
+fn platform_display(platform: &str, summary: Option<&str>) -> PlatformDisplay {
+    match platform {
+        "macos" => PlatformDisplay::Title(summary.unwrap_or_default().to_owned()),
+        "windows" => PlatformDisplay::Tooltip(summary.map(str::to_owned)),
+        _ => PlatformDisplay::Icon,
+    }
+}
+
+// 用本地日历计算纯日期条目，带时刻的条目使用实际的时间间隔。
+fn summarize<Tz: TimeZone>(entry: &Entry, now: DateTime<Utc>, tz: &Tz) -> Option<String> {
+    let elapsed = entry.entry_type == "elapsed";
+    let (delta, amount, unit) = if entry.time.is_some() {
+        let deadline = entry_deadline(entry, now, tz)?;
+        let millis = (deadline - now).num_milliseconds();
+        let magnitude = millis.abs();
+        let (amount, unit) = match magnitude {
+            86_400_000.. => (magnitude / 86_400_000, "d"),
+            3_600_000.. => (magnitude / 3_600_000, "h"),
+            _ => (magnitude / 60_000, "m"),
+        };
+        (millis, amount, unit)
+    } else {
+        let date = NaiveDate::parse_from_str(&entry.date, "%Y-%m-%d").ok()?;
+        let days = (date - now.with_timezone(tz).date_naive()).num_days();
+        (days, days.abs(), "d")
+    };
+    let sign = match (elapsed, delta.signum()) {
+        (true, -1) => "↑",
+        (false, 1) => "↓",
+        (_, 0) => "",
+        _ => "−",
+    };
+    Some(if amount == 0 && delta != 0 {
+        format!("{sign}<1{unit}")
+    } else {
+        format!("{sign}{amount}{unit}")
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use chrono::FixedOffset;
+
+    fn at(instant: &str) -> DateTime<Utc> {
+        DateTime::parse_from_rfc3339(instant).unwrap().to_utc()
+    }
+
+    fn entry(id: &str, updated_at: &str) -> Entry {
+        Entry {
+            id: id.into(),
+            name: "Trip".into(),
+            entry_type: "countdown".into(),
+            date: "2026-12-09".into(),
+            time: None,
+            repeat: None,
+            notification: None,
+            display_unit: None,
+            note: None,
+            group_id: None,
+            pinned: false,
+            sort_index: None,
+            archived: None,
+            created_at: updated_at.into(),
+            updated_at: updated_at.into(),
+        }
+    }
+
+    #[test]
+    fn recent_selection_compares_actual_timestamps_and_skips_archived_entries() {
+        let older = entry("older", "2026-12-08T19:00:00+08:00");
+        let newest = entry("a", "2026-12-08T12:00:00Z");
+        let tie = entry("z", "2026-12-08T13:00:00+01:00");
+        let legacy = entry("legacy", "old");
+        let archived = Entry {
+            archived: Some(true),
+            ..entry("archived", "2026-12-08T13:00:00Z")
+        };
+        assert!(select_entry(&TrayDisplay::Recent, vec![archived.clone()]).is_none());
+        assert_eq!(
+            select_entry(
+                &TrayDisplay::Recent,
+                vec![tie, archived, older, legacy, newest]
+            )
+            .unwrap()
+            .id,
+            "a"
+        );
+    }
+
+    #[test]
+    fn specific_selection_uses_id_and_icon_mode_ignores_entries() {
+        let target = entry("a", "old");
+        let other = entry("b", "2026-12-08T12:00:00Z");
+        assert!(select_entry(&TrayDisplay::Icon, vec![target.clone()]).is_none());
+        assert_eq!(
+            select_entry(
+                &TrayDisplay::Specific {
+                    entry_id: "a".into()
+                },
+                vec![other, target]
+            )
+            .unwrap()
+            .id,
+            "a"
+        );
+    }
+
+    #[test]
+    fn date_only_values_advance_at_local_midnight() {
+        let tz = FixedOffset::east_opt(8 * 3600).unwrap();
+        let mut target = entry("a", "old");
+        assert_eq!(
+            summarize(&target, at("2026-12-08T15:59:59Z"), &tz).as_deref(),
+            Some("↓1d")
+        );
+        assert_eq!(
+            summarize(&target, at("2026-12-08T16:00:00Z"), &tz).as_deref(),
+            Some("0d")
+        );
+        let day_after = at("2026-12-09T16:00:00Z");
+        assert_eq!(summarize(&target, day_after, &tz).as_deref(), Some("−1d"));
+        target.entry_type = "elapsed".into();
+        assert_eq!(summarize(&target, day_after, &tz).as_deref(), Some("↑1d"));
+    }
+
+    #[test]
+    fn timed_entries_cross_zero_and_recurring_targets_advance() {
+        let mut target = entry("a", "old");
+        target.time = Some("09:00".into());
+        let before = at("2026-12-09T08:59:59Z");
+        let due = at("2026-12-09T09:00:00Z");
+        let after = at("2026-12-09T09:00:01Z");
+        assert_eq!(summarize(&target, before, &Utc).as_deref(), Some("↓<1m"));
+        assert_eq!(summarize(&target, due, &Utc).as_deref(), Some("0m"));
+        assert_eq!(summarize(&target, after, &Utc).as_deref(), Some("−<1m"));
+        target.repeat = Some("weekly".into());
+        assert_eq!(summarize(&target, after, &Utc).as_deref(), Some("↓6d"));
+    }
+
+    #[test]
+    fn platform_capabilities_keep_unsupported_surfaces_untouched() {
+        assert_eq!(
+            platform_display("macos", Some("↓1d")),
+            PlatformDisplay::Title("↓1d".into())
+        );
+        assert_eq!(
+            platform_display("windows", Some("↓1d")),
+            PlatformDisplay::Tooltip(Some("↓1d".into()))
+        );
+        assert_eq!(
+            platform_display("linux", Some("↓1d")),
+            PlatformDisplay::Icon
+        );
+        assert_eq!(
+            platform_display("macos", None),
+            PlatformDisplay::Title(String::new())
+        );
+        assert_eq!(
+            platform_display("windows", None),
+            PlatformDisplay::Tooltip(None)
+        );
+    }
+}

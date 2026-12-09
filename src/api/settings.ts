@@ -2,6 +2,9 @@ import { invoke } from '@tauri-apps/api/core';
 
 export type ThemeMode = 'system' | 'light' | 'dark';
 
+export type TrayDisplay = { mode: 'icon' | 'recent' } | { mode: 'specific'; entryId: string };
+export type TrayFallback = 'archived' | 'missing';
+
 export interface AppSettings {
   /** 开机自启（实际自启项由官方自启插件维护，此处为展示状态） */
   launchAtLogin: boolean;
@@ -12,8 +15,11 @@ export interface AppSettings {
   /** 外观主题：跟随系统 / 浅色 / 深色 */
   theme?: ThemeMode;
   panelLimit?: number;
+  trayDisplay: TrayDisplay;
+  trayFallback?: TrayFallback;
 }
 
 export const getSettings = () => invoke<AppSettings>('settings_get');
 
-export const saveSettings = (settings: AppSettings) => invoke<void>('settings_set', { settings });
+export const saveSettings = (settings: AppSettings, trayDisplay?: TrayDisplay) =>
+  invoke<void>('settings_set', { settings, trayDisplay });

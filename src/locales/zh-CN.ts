@@ -311,6 +311,25 @@ export default {
     clearSearch: '清除搜索',
   },
   settings: {
+    tray: {
+      group: '菜单栏 / 系统托盘',
+      mode: '数字显示',
+      icon: '仅图标',
+      recent: '最近条目',
+      specific: '指定条目',
+      entry: '显示条目',
+      choose: '选择条目',
+      entriesError: '无法读取可选条目。',
+      platform: {
+        mac: '数字显示在菜单栏图标旁。',
+        windows: '将指针移到托盘图标上即可查看数字。',
+        icon: '当前平台保留托盘图标。',
+      },
+      fallback: {
+        archived: '指定条目已归档，已切换为仅图标。',
+        missing: '指定条目已删除或不存在，已切换为仅图标。',
+      },
+    },
     groupGeneral: '通用',
     groupAppearance: '外观',
     theme: '外观主题',

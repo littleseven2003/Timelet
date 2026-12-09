@@ -8,6 +8,7 @@ const settings = ref<AppSettings>({
   showExpired: true,
   theme: 'system',
   panelLimit: 6,
+  trayDisplay: { mode: 'icon' },
 });
 const loaded = ref(false);
 const loadError = ref('');
@@ -66,9 +67,8 @@ async function persist(patch: Partial<AppSettings>) {
   busy.value = true;
   const next = { ...settings.value, ...patch };
   try {
-    await saveSettings(next);
-    ++generation;
-    settings.value = next;
+    await saveSettings(next, patch.trayDisplay);
+    await refresh();
   } finally {
     busy.value = false;
   }
