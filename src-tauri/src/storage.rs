@@ -2,13 +2,17 @@ use crate::persistence::{DataFile, Document};
 #[cfg(test)]
 use crate::reminders::Occurrence;
 use crate::reminders::{NotificationRule, OccurrenceStatus, ReminderState, RepeatKind};
+use crate::settings::Settings;
+use std::sync::Arc;
 
 use chrono::{DateTime, SecondsFormat, Utc};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager, State};
 
 // 数据文件结构版本，字段演进时递增并编写迁移逻辑
-const SCHEMA_VERSION: u32 = 3;
+const SCHEMA_VERSION: u32 = 4;
+const V3_VERSION: u32 = 3;
+const V3_BACKUP: &str = "entries.v3.backup.json";
 const LEGACY_VERSION: u32 = 2;
 const V2_BACKUP: &str = "entries.v2.backup.json";
 const ENTRIES_FILE: &str = "entries.json";
@@ -66,27 +70,30 @@ pub struct EntryGroup {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Store {
+pub(crate) struct Store {
     schema_version: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) settings: Option<Settings>,
     #[serde(
         rename = "nearIsleEntryId",
         default,
         skip_serializing_if = "Option::is_none"
     )]
-    near_isle_entry_id: Option<String>,
-    entries: Vec<Entry>,
+    pub(crate) near_isle_entry_id: Option<String>,
+    pub(crate) entries: Vec<Entry>,
     // 分组是版本 3 的可选增量：旧文件缺失时按空列表处理
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    groups: Vec<EntryGroup>,
+    pub(crate) groups: Vec<EntryGroup>,
     // 提醒运行状态是版本 3 的必需字段；新文件总会写入，旧文件只经迁移生成
     #[serde(rename = "reminderState")]
-    reminder_state: ReminderState,
+    pub(crate) reminder_state: ReminderState,
 }
 
 impl Default for Store {
     fn default() -> Self {
         Self {
             schema_version: SCHEMA_VERSION,
+            settings: None,
             near_isle_entry_id: None,
             entries: Vec::new(),
             groups: Vec::new(),
@@ -191,6 +198,7 @@ impl From<V2Store> for Store {
     fn from(legacy: V2Store) -> Self {
         Self {
             schema_version: SCHEMA_VERSION,
+            settings: None,
             near_isle_entry_id: legacy.near_isle_entry_id,
             entries: legacy
                 .entries
@@ -210,6 +218,9 @@ impl Document for Store {
                 "不支持的数据版本 {}，请使用兼容版本打开",
                 self.schema_version
             ));
+        }
+        if let Some(settings) = &self.settings {
+            settings.validate()?;
         }
         let mut group_ids = std::collections::HashSet::new();
         let mut group_names = std::collections::HashSet::new();
@@ -316,6 +327,28 @@ impl Document for Store {
             .map_err(|error| format!("内容无法识别，已停止写入：{error}"))?;
         match probe.schema_version {
             SCHEMA_VERSION => Ok(None),
+            V3_VERSION => {
+                // A version 3 document used a separate settings file.
+                #[derive(Deserialize)]
+                struct V3Probe {
+                    #[serde(default, deserialize_with = "field_present")]
+                    settings: bool,
+                }
+                fn field_present<'de, D: serde::Deserializer<'de>>(
+                    deserializer: D,
+                ) -> Result<bool, D::Error> {
+                    serde::de::IgnoredAny::deserialize(deserializer).map(|_| true)
+                }
+                let shape: V3Probe =
+                    serde_json::from_slice(bytes).map_err(|error| error.to_string())?;
+                if shape.settings {
+                    return Err("版本 3 不支持内嵌设置".into());
+                }
+                let mut store: Self =
+                    serde_json::from_slice(bytes).map_err(|error| error.to_string())?;
+                store.schema_version = SCHEMA_VERSION;
+                Ok(Some((store, V3_BACKUP)))
+            }
             LEGACY_VERSION => {
                 let legacy: V2Store = serde_json::from_slice(bytes)
                     .map_err(|error| format!("版本 2 内容无法识别，已停止写入：{error}"))?;
@@ -840,7 +873,8 @@ pub struct EntrySnapshot {
     pub(crate) reminder_state: ReminderState,
 }
 
-pub struct EntryStore(DataFile<Store>);
+#[derive(Clone)]
+pub struct EntryStore(pub(crate) Arc<DataFile<Store>>);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg(any(target_os = "macos", test))]
@@ -852,7 +886,7 @@ pub(crate) enum NativeAction {
 
 impl EntryStore {
     pub(crate) fn new(path: std::path::PathBuf) -> Self {
-        Self(DataFile::new(path))
+        Self(Arc::new(DataFile::new(path)))
     }
 
     pub fn list(&self) -> Result<EntrySnapshot, String> {
@@ -1158,6 +1192,7 @@ mod tests {
     fn fixture_store(entry: Entry, occurrence: Occurrence) -> Store {
         let mut store = Store {
             schema_version: SCHEMA_VERSION,
+            settings: None,
             near_isle_entry_id: None,
             entries: vec![entry],
             groups: Vec::new(),
@@ -1204,7 +1239,29 @@ mod tests {
     }
 
     #[test]
-    fn new_files_are_written_as_v3_with_required_reminder_state() {
+    fn preview_reads_v3_without_migrating_then_regular_read_preserves_verbatim_source() {
+        let fixture = Fixture::new();
+        let path = fixture.path(ENTRIES_FILE);
+        let raw = br#"{"schema_version":3,"reminderState":{"occurrences":[]},"entries":[]}"#;
+        std::fs::write(&path, raw).unwrap();
+        fixture
+            .file()
+            .inspect(|store| {
+                assert_eq!(store.schema_version, SCHEMA_VERSION);
+                Ok(())
+            })
+            .unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), raw);
+        assert!(!fixture.path(V3_BACKUP).exists());
+        assert_eq!(
+            fixture.file().read().unwrap().schema_version,
+            SCHEMA_VERSION
+        );
+        assert_eq!(std::fs::read(fixture.path(V3_BACKUP)).unwrap(), raw);
+    }
+
+    #[test]
+    fn new_files_are_written_with_current_schema_and_required_reminder_state() {
         let fixture = Fixture::new();
         let data = fixture.file();
         data.change(|store| {
@@ -1214,7 +1271,7 @@ mod tests {
         .unwrap();
         let raw: serde_json::Value =
             serde_json::from_slice(&fs::read(fixture.path(ENTRIES_FILE)).unwrap()).unwrap();
-        assert_eq!(raw["schema_version"], 3);
+        assert_eq!(raw["schema_version"], SCHEMA_VERSION);
         assert_eq!(raw["reminderState"]["occurrences"], serde_json::json!([]));
         assert!(raw.get("reminderState").is_some());
         assert_eq!(raw["entries"][0]["notification"]["revision"], "rev-1");
@@ -1228,7 +1285,7 @@ mod tests {
         fs::write(fixture.path(ENTRIES_FILE), &original).unwrap();
         let data = fixture.file();
         let store = data.read().unwrap();
-        assert_eq!(store.schema_version, 3);
+        assert_eq!(store.schema_version, SCHEMA_VERSION);
         assert_eq!(store.entries.len(), 2);
         let first = &store.entries[0];
         assert_eq!(first.id, "a");
@@ -1282,7 +1339,7 @@ mod tests {
         let data = fixture.file();
         let cases = [
             v2_document().replace("schema_version\":2", "schema_version\":1"),
-            v2_document().replace("schema_version\":2", "schema_version\":4"),
+            v2_document().replace("schema_version\":2", "schema_version\":5"),
             v2_document().replace(
                 "\"name\":\"生日\"",
                 "\"name\":\"生日\",\"notification\":null",
@@ -1345,7 +1402,7 @@ mod tests {
     }
 
     #[test]
-    fn v3_accepts_legacy_repeat_spellings_and_optional_rules() {
+    fn store_accepts_legacy_repeat_spellings_and_optional_rules() {
         let mut entry = serde_json::to_value(reminder_entry()).unwrap();
         for (stored, canonical) in [
             ("none", None),
@@ -1428,6 +1485,7 @@ mod tests {
     fn stale_edits_and_cross_entry_actions_are_rejected() {
         let mut store = Store {
             schema_version: SCHEMA_VERSION,
+            settings: None,
             near_isle_entry_id: None,
             entries: vec![reminder_entry()],
             groups: Vec::new(),
@@ -1671,7 +1729,7 @@ mod tests {
                 Ok(())
             })
             .unwrap();
-        let store = Arc::new(EntryStore(fixture.file()));
+        let store = EntryStore::new(fixture.path(ENTRIES_FILE));
         let record = occurrence("r", "rev-1", "2026-10-20T09:00:00Z");
         let occurrence_id = record.id.clone();
         store.record_occurrence(record).unwrap();
@@ -1711,7 +1769,7 @@ mod tests {
     #[test]
     fn old_upsert_protection_still_rejects_stale_and_resurrected_entries() {
         let mut store: Store = serde_json::from_str(
-            r##"{"schema_version":3,"reminderState":{"pausedUntil":null,"occurrences":[]},"entries":[{"id":"a","name":"日期","entryType":"countdown","date":"2026-09-01","pinned":false,"createdAt":"old","updatedAt":"new"}]}"##,
+            r##"{"schema_version":4,"reminderState":{"pausedUntil":null,"occurrences":[]},"entries":[{"id":"a","name":"日期","entryType":"countdown","date":"2026-09-01","pinned":false,"createdAt":"old","updatedAt":"new"}]}"##,
         )
         .unwrap();
         let mut stale = store.entries[0].clone();
@@ -1736,7 +1794,7 @@ mod tests {
 
     #[test]
     fn repeat_requires_a_timed_countdown_and_known_rule() {
-        let json = r##"{"schema_version":3,"reminderState":{"pausedUntil":null,"occurrences":[]},"entries":[{"id":"a","name":"下班","entryType":"countdown","date":"2026-09-01","time":"17:00","repeat":"daily","pinned":false,"createdAt":"old","updatedAt":"new"}]}"##;
+        let json = r##"{"schema_version":4,"reminderState":{"pausedUntil":null,"occurrences":[]},"entries":[{"id":"a","name":"下班","entryType":"countdown","date":"2026-09-01","time":"17:00","repeat":"daily","pinned":false,"createdAt":"old","updatedAt":"new"}]}"##;
         let store: Store = serde_json::from_str(json).unwrap();
         assert!(store.validate().is_ok());
 
@@ -1756,7 +1814,7 @@ mod tests {
     #[test]
     fn near_isle_is_single_and_clears_when_archived_or_deleted() {
         let mut store: Store = serde_json::from_str(
-            r##"{"schema_version":3,"reminderState":{"pausedUntil":null,"occurrences":[]},"entries":[{"id":"a","name":"日期 A","entryType":"countdown","date":"2026-09-01","pinned":false,"createdAt":"old","updatedAt":"a"},{"id":"b","name":"日期 B","entryType":"elapsed","date":"2026-08-01","pinned":false,"createdAt":"old","updatedAt":"b"}]}"##,
+            r##"{"schema_version":4,"reminderState":{"pausedUntil":null,"occurrences":[]},"entries":[{"id":"a","name":"日期 A","entryType":"countdown","date":"2026-09-01","pinned":false,"createdAt":"old","updatedAt":"a"},{"id":"b","name":"日期 B","entryType":"elapsed","date":"2026-08-01","pinned":false,"createdAt":"old","updatedAt":"b"}]}"##,
         )
         .unwrap();
         store.set_near_isle(Some("a".into())).unwrap();
@@ -2187,9 +2245,9 @@ mod tests {
     }
 
     #[test]
-    fn old_v3_files_without_groups_load_and_snapshot_always_returns_a_groups_array() {
+    fn files_without_groups_load_and_snapshot_always_returns_a_groups_array() {
         let fixture = Fixture::new();
-        let raw = r##"{"schema_version":3,"reminderState":{"pausedUntil":null,"occurrences":[]},"entries":[{"id":"a","name":"日期","entryType":"countdown","date":"2026-09-01","pinned":false,"createdAt":"old","updatedAt":"new"}]}"##;
+        let raw = r##"{"schema_version":4,"reminderState":{"pausedUntil":null,"occurrences":[]},"entries":[{"id":"a","name":"日期","entryType":"countdown","date":"2026-09-01","pinned":false,"createdAt":"old","updatedAt":"new"}]}"##;
         fs::write(fixture.path(ENTRIES_FILE), raw).unwrap();
 
         let store = fixture.file().read().unwrap();
@@ -2198,7 +2256,7 @@ mod tests {
         let snapshot = serde_json::to_value(store.snapshot()).unwrap();
         assert_eq!(snapshot["groups"], serde_json::json!([]));
         assert!(snapshot["entries"][0].get("groupId").is_none());
-        // 纯读取不迁移、不改写旧版本 3 文件。
+        // 纯读取不改写当前版本的文件。
         assert_eq!(fs::read_to_string(fixture.path(ENTRIES_FILE)).unwrap(), raw);
 
         let mut edit = store.entries[0].clone();
@@ -2208,7 +2266,7 @@ mod tests {
             .change(|store| store.upsert(edit, Some("new"), None))
             .unwrap();
         let updated = fixture.file().read().unwrap();
-        assert_eq!(updated.schema_version, 3);
+        assert_eq!(updated.schema_version, SCHEMA_VERSION);
         assert_eq!(updated.entries[0].name, "更名");
         assert!(updated.groups.is_empty());
     }

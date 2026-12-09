@@ -82,6 +82,15 @@ impl<T: Document> DataFile<T> {
         }
     }
 
+    // Preview and export may inspect migrated values without changing either live file.
+    pub(crate) fn inspect<R>(
+        &self,
+        inspect: impl FnOnce(T) -> Result<R, String>,
+    ) -> Result<R, String> {
+        let _guard = self.lock.lock().map_err(|_| "数据正在恢复，请重启应用")?;
+        inspect(self.load()?.value)
+    }
+
     pub fn read(&self) -> Result<T, String> {
         let _guard = self.lock.lock().map_err(|_| "数据正在恢复，请重启应用")?;
         let snapshot = self.load()?;
@@ -241,6 +250,19 @@ impl<T: Document> DataFile<T> {
         Self::confirm_backup(target)
     }
 
+    // A new export or rollback must never silently reuse a previous file.
+    pub(crate) fn publish_new(target: &Path, bytes: &[u8]) -> std::io::Result<()> {
+        if let Some(parent) = target.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        let tmp = Self::temporary_path(target);
+        Self::write_new_file(&tmp, bytes)?;
+        let result = fs::hard_link(&tmp, target);
+        let _ = fs::remove_file(&tmp);
+        result?;
+        Self::sync_directory(target)
+    }
+
     fn confirm_backup(target: &Path) -> std::io::Result<()> {
         fs::File::open(target)?.sync_all()?;
         Self::sync_directory(target)
@@ -297,10 +319,14 @@ impl<T: Document> DataFile<T> {
     }
 
     fn write_new_file(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
-        let mut file = fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(path)?;
+        let mut options = fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        let mut file = options.open(path)?;
         let result = file.write_all(bytes).and_then(|()| file.sync_all());
         drop(file);
         if result.is_err() {

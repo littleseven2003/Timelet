@@ -1,5 +1,5 @@
 use crate::persistence::{DataFile, Document};
-use crate::storage::{Entry, EntryStore};
+use crate::storage::{Entry, EntryStore, Store};
 use std::fs;
 use std::path::PathBuf;
 use std::sync::Mutex;
@@ -29,7 +29,7 @@ pub enum TrayFallback {
     Missing,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default, deny_unknown_fields)]
 pub struct Settings {
     // 开机自启（开关状态与系统自启项同步，由前端调用自启插件维护）
@@ -73,50 +73,60 @@ impl Document for Settings {
 }
 
 pub struct SettingsStore {
-    data: DataFile<Settings>,
-    // 系统显隐与磁盘保存作为一个操作串行执行，避免失败回滚覆盖后一次切换。
+    legacy: DataFile<Settings>,
+    entries: EntryStore,
+    // Serialize settings writes and their OS effects with backup restore.
     update_lock: Mutex<()>,
 }
 
 impl SettingsStore {
-    fn new(path: PathBuf) -> Self {
+    pub(crate) fn new(path: PathBuf, entries: EntryStore) -> Self {
         Self {
-            data: DataFile::new(path),
+            legacy: DataFile::new(path),
+            entries,
             update_lock: Mutex::new(()),
         }
     }
 
-    fn update_guard(&self) -> Result<std::sync::MutexGuard<'_, ()>, String> {
+    pub(crate) fn update_guard(&self) -> Result<std::sync::MutexGuard<'_, ()>, String> {
         self.update_lock
             .lock()
             .map_err(|_| "设置正在恢复，请重启应用".into())
+    }
+
+    pub(crate) fn effective(&self, store: &Store) -> Result<Settings, String> {
+        match &store.settings {
+            Some(settings) => Ok(settings.clone()),
+            None => self.legacy.read(),
+        }
+    }
+
+    fn read(&self) -> Result<Settings, String> {
+        self.entries.0.inspect(|store| self.effective(&store))
     }
 
     fn save(
         &self,
         mut settings: Settings,
         tray_display: Option<TrayDisplay>,
-        entries: impl FnOnce() -> Result<Vec<Entry>, String>,
         mut apply: impl FnMut(bool) -> Result<(), String>,
     ) -> Result<(), String> {
         let _guard = self.update_guard()?;
         settings.validate()?;
-        let previous = self.data.read()?;
-        settings.tray_display = previous.tray_display.clone();
-        settings.tray_fallback = previous.tray_fallback;
-        if let Some(display) = tray_display {
-            settings.tray_display = display;
-            settings.tray_fallback = None;
-            if matches!(settings.tray_display, TrayDisplay::Specific { .. }) {
-                settings.reconcile_tray(&entries()?);
-            }
-        }
+        let previous = self.read()?;
+        settings.tray_display = tray_display.clone().unwrap_or(previous.tray_display);
+        settings.tray_fallback = if tray_display.is_some() {
+            None
+        } else {
+            previous.tray_fallback
+        };
         let changed = previous.hide_app_icon != settings.hide_app_icon;
         if changed {
             apply(settings.hide_app_icon)?;
         }
-        if let Err(error) = self.data.change(|current| {
-            *current = settings;
+        if let Err(error) = self.entries.0.change(|store| {
+            settings.reconcile_tray(&store.entries);
+            store.settings = Some(settings);
             Ok(())
         }) {
             if changed {
@@ -129,34 +139,34 @@ impl SettingsStore {
         Ok(())
     }
 
-    // 只有读取到有效条目快照才确认目标失效。写盘失败时仍返回安全的显示状态。
-    fn tray_snapshot(
-        &self,
-        entries: impl FnOnce() -> Result<Vec<Entry>, String>,
-    ) -> Result<(Settings, Vec<Entry>, bool), String> {
+    fn tray_snapshot(&self) -> Result<(Settings, Vec<Entry>, bool), String> {
         let _guard = self.update_guard()?;
-        let mut settings = self.data.read()?;
-        let entries = if settings.tray_display == TrayDisplay::Icon {
-            Vec::new()
-        } else {
-            entries()?
-        };
-        let mut changed = false;
-        if settings.reconcile_tray(&entries) {
-            match self.data.change(|current| {
-                *current = settings.clone();
-                Ok(())
+        let (settings, entries, fallback) = self.entries.0.inspect(|store| {
+            let mut settings = self.effective(&store)?;
+            let fallback = settings.reconcile_tray(&store.entries);
+            Ok((settings, store.entries, fallback))
+        })?;
+        let changed = fallback
+            && match self.entries.0.change_if(|store| {
+                let mut effective = self.effective(store)?;
+                if !effective.reconcile_tray(&store.entries) {
+                    return Ok(false);
+                }
+                store.settings = Some(effective);
+                Ok(true)
             }) {
-                Ok(()) => changed = true,
-                Err(error) => eprintln!("保存菜单栏回退设置失败：{error}"),
-            }
-        }
+                Ok(changed) => changed,
+                Err(error) => {
+                    eprintln!("保存菜单栏回退设置失败：{error}");
+                    false
+                }
+            };
         Ok((settings, entries, changed))
     }
 }
 
 impl Settings {
-    fn reconcile_tray(&mut self, entries: &[Entry]) -> bool {
+    pub(crate) fn reconcile_tray(&mut self, entries: &[Entry]) -> bool {
         let TrayDisplay::Specific { entry_id } = &self.tray_display else {
             return false;
         };
@@ -171,11 +181,7 @@ impl Settings {
 }
 
 pub(crate) fn tray_snapshot(app: &AppHandle) -> Result<(Settings, Vec<Entry>), String> {
-    let (settings, entries, changed) = app.state::<SettingsStore>().tray_snapshot(|| {
-        app.state::<EntryStore>()
-            .list()
-            .map(|snapshot| snapshot.entries)
-    })?;
+    let (settings, entries, changed) = app.state::<SettingsStore>().tray_snapshot()?;
     if changed {
         let _ = app.emit("settings-changed", ());
     }
@@ -183,7 +189,10 @@ pub(crate) fn tray_snapshot(app: &AppHandle) -> Result<(Settings, Vec<Entry>), S
 }
 
 pub fn init(app: &AppHandle) -> tauri::Result<()> {
-    app.manage(SettingsStore::new(path(app)?));
+    app.manage(SettingsStore::new(
+        path(app)?,
+        app.state::<EntryStore>().inner().clone(),
+    ));
     Ok(())
 }
 
@@ -192,25 +201,17 @@ fn path(app: &AppHandle) -> tauri::Result<PathBuf> {
 }
 
 #[tauri::command]
-pub fn settings_get(app: AppHandle, state: State<'_, SettingsStore>) -> Result<Settings, String> {
-    match tray_snapshot(&app) {
-        Ok((settings, _)) => Ok(settings),
-        // 条目文件异常时仍可查看与修改其他设置。
-        Err(_) => state.data.read(),
-    }
+pub fn settings_get(app: AppHandle) -> Result<Settings, String> {
+    tray_snapshot(&app).map(|(settings, _)| settings)
 }
 
 pub fn apply_startup_visibility(app: &AppHandle) {
-    let result = app
-        .state::<SettingsStore>()
-        .data
-        .read()
-        .and_then(|settings| {
-            if settings.hide_app_icon {
-                apply_icon_visibility(app, true)?;
-            }
-            Ok(())
-        });
+    let result = app.state::<SettingsStore>().read().and_then(|settings| {
+        if settings.hide_app_icon {
+            apply_icon_visibility(app, true)?;
+        }
+        Ok(())
+    });
     if let Err(error) = result {
         // 保留默认图标和托盘入口，让用户仍能打开设置处理错误。
         eprintln!("恢复应用图标设置失败：{error}");
@@ -220,13 +221,12 @@ pub fn apply_startup_visibility(app: &AppHandle) {
 #[cfg(target_os = "windows")]
 pub fn hide_app_icon(app: &AppHandle) -> bool {
     app.state::<SettingsStore>()
-        .data
         .read()
         .map(|settings| settings.hide_app_icon)
         .unwrap_or(false)
 }
 
-fn apply_icon_visibility(app: &AppHandle, hidden: bool) -> Result<(), String> {
+pub(crate) fn apply_icon_visibility(app: &AppHandle, hidden: bool) -> Result<(), String> {
     #[cfg(target_os = "macos")]
     {
         let focused = app.webview_windows().into_values().find(|window| {
@@ -260,16 +260,9 @@ pub fn settings_set(
     settings: Settings,
     tray_display: Option<TrayDisplay>,
 ) -> Result<(), String> {
-    state.save(
-        settings,
-        tray_display,
-        || {
-            app.state::<EntryStore>()
-                .list()
-                .map(|snapshot| snapshot.entries)
-        },
-        |hidden| apply_icon_visibility(&app, hidden),
-    )?;
+    state.save(settings, tray_display, |hidden| {
+        apply_icon_visibility(&app, hidden)
+    })?;
     // 数据已经保存，广播失败不能被误报为写入失败。
     let _ = app.emit("settings-changed", ());
     Ok(())
@@ -323,12 +316,7 @@ mod tests {
         settings: &Settings,
         apply: impl FnMut(bool) -> Result<(), String>,
     ) -> Result<(), String> {
-        store.save(
-            settings.clone(),
-            None,
-            || panic!("unexpected entry read"),
-            apply,
-        )
+        store.save(settings.clone(), None, apply)
     }
 
     struct Fixture(PathBuf);
@@ -344,13 +332,27 @@ mod tests {
             Self(path)
         }
         fn store(&self) -> SettingsStore {
-            SettingsStore::new(self.0.join(SETTINGS_FILE))
+            SettingsStore::new(
+                self.0.join(SETTINGS_FILE),
+                EntryStore::new(self.0.join("entries.json")),
+            )
         }
     }
     impl Drop for Fixture {
         fn drop(&mut self) {
             let _ = fs::remove_dir_all(&self.0);
         }
+    }
+
+    fn set_entries(store: &SettingsStore, entries: Vec<Entry>) {
+        store
+            .entries
+            .0
+            .change(|store| {
+                store.entries = entries;
+                Ok(())
+            })
+            .unwrap();
     }
 
     fn tray_entry(archived: bool) -> Entry {
@@ -372,21 +374,17 @@ mod tests {
         let fixture = Fixture::new();
         fs::write(fixture.0.join(SETTINGS_FILE), r#"{"theme":"dark"}"#).unwrap();
         let store = fixture.store();
-        let settings = store.data.read().unwrap();
+        let settings = store.read().unwrap();
         assert_eq!(settings.tray_display, TrayDisplay::Icon);
         assert_eq!(settings.tray_fallback, None);
+        set_entries(&store, vec![tray_entry(false)]);
         let specific = TrayDisplay::Specific {
             entry_id: "trip".into(),
         };
         store
-            .save(
-                settings,
-                Some(specific.clone()),
-                || Ok(vec![tray_entry(false)]),
-                |_| Ok(()),
-            )
+            .save(settings, Some(specific.clone()), |_| Ok(()))
             .unwrap();
-        let disk = fixture.store().data.read().unwrap();
+        let disk = fixture.store().read().unwrap();
         assert_eq!(disk.tray_display, specific);
         assert_eq!(disk.theme.as_deref(), Some("dark"));
         assert_eq!(
@@ -403,42 +401,38 @@ mod tests {
         ] {
             let fixture = Fixture::new();
             let store = fixture.store();
+            set_entries(&store, vec![tray_entry(false)]);
             store
                 .save(
                     Settings::default(),
                     Some(TrayDisplay::Specific {
                         entry_id: "trip".into(),
                     }),
-                    || Ok(vec![tray_entry(false)]),
                     |_| Ok(()),
                 )
                 .unwrap();
-            let stale = store.data.read().unwrap();
-            // A read error provides no evidence that the target was removed.
-            assert!(store
-                .tray_snapshot(|| Err("entry read failed".into()))
-                .is_err());
-            assert_eq!(store.data.read().unwrap().tray_display, stale.tray_display);
-
-            let (effective, _, changed) = store.tray_snapshot(|| Ok(entries)).unwrap();
+            let stale = store.read().unwrap();
+            let live_path = fixture.0.join("entries.json");
+            let saved = fs::read(&live_path).unwrap();
+            fs::write(&live_path, "{broken").unwrap();
+            assert!(store.tray_snapshot().is_err());
+            assert_eq!(fs::read_to_string(&live_path).unwrap(), "{broken");
+            fs::write(&live_path, saved).unwrap();
+            set_entries(&store, entries);
+            let (effective, _, changed) = store.tray_snapshot().unwrap();
             assert!(changed);
             assert_eq!(effective.tray_display, TrayDisplay::Icon);
             assert_eq!(effective.tray_fallback, Some(reason));
 
             let reloaded = fixture.store();
             save(&reloaded, &stale, |_| Ok(())).unwrap();
-            let saved = reloaded.data.read().unwrap();
+            let saved = reloaded.read().unwrap();
             assert_eq!(saved.tray_display, TrayDisplay::Icon);
             assert_eq!(saved.tray_fallback, Some(reason));
             reloaded
-                .save(
-                    saved,
-                    Some(TrayDisplay::Recent),
-                    || panic!("unexpected entry read"),
-                    |_| Ok(()),
-                )
+                .save(saved, Some(TrayDisplay::Recent), |_| Ok(()))
                 .unwrap();
-            let saved = reloaded.data.read().unwrap();
+            let saved = reloaded.read().unwrap();
             assert_eq!(saved.tray_display, TrayDisplay::Recent);
             assert_eq!(saved.tray_fallback, None);
         }
@@ -454,11 +448,10 @@ mod tests {
                 Some(TrayDisplay::Specific {
                     entry_id: "missing".into(),
                 }),
-                || Ok(Vec::new()),
                 |_| Ok(()),
             )
             .unwrap();
-        let saved = store.data.read().unwrap();
+        let saved = store.read().unwrap();
         assert_eq!(saved.tray_display, TrayDisplay::Icon);
         assert_eq!(saved.tray_fallback, Some(TrayFallback::Missing));
     }
@@ -468,11 +461,11 @@ mod tests {
         let fixture = Fixture::new();
         fs::write(fixture.0.join(SETTINGS_FILE), r#"{"theme":"dark"}"#).unwrap();
         let store = fixture.store();
-        let mut settings = store.data.read().unwrap();
+        let mut settings = store.read().unwrap();
         assert!(!settings.hide_app_icon);
         settings.hide_app_icon = true;
         save(&store, &settings, |_| Ok(())).unwrap();
-        let reloaded = fixture.store().data.read().unwrap();
+        let reloaded = fixture.store().read().unwrap();
         assert!(reloaded.hide_app_icon);
         assert_eq!(reloaded.theme.as_deref(), Some("dark"));
     }
@@ -486,7 +479,7 @@ mod tests {
             ..Settings::default()
         };
         assert!(save(&store, &settings, |_| Err("系统拒绝切换".into())).is_err());
-        assert!(!store.data.read().unwrap().hide_app_icon);
+        assert!(!store.read().unwrap().hide_app_icon);
         settings.hide_app_icon = false;
         settings.theme = Some("dark".into());
         save(&store, &settings, |_| panic!("主题保存不应重复切换图标")).unwrap();
@@ -497,7 +490,7 @@ mod tests {
         let fixture = Fixture::new();
         let store = fixture.store();
         save(&store, &Settings::default(), |_| Ok(())).unwrap();
-        fs::create_dir(fixture.0.join("settings.json.bak.tmp")).unwrap();
+        fs::create_dir(fixture.0.join("entries.json.bak.tmp")).unwrap();
         let settings = Settings {
             hide_app_icon: true,
             ..Settings::default()
@@ -509,7 +502,7 @@ mod tests {
         })
         .is_err());
         assert_eq!(applied, vec![true, false]);
-        assert!(!fixture.store().data.read().unwrap().hide_app_icon);
+        assert!(!fixture.store().read().unwrap().hide_app_icon);
         let error = save(&store, &settings, |hidden| {
             if hidden {
                 Ok(())
