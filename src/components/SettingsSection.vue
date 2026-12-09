@@ -7,6 +7,8 @@ import { useEntries } from '../composables/useEntries';
 import { selectableTrayEntries, specificTrayDisplay } from '../utils/trayDisplay';
 import { useReminders } from '../composables/useReminders';
 import type { AppSettings, ThemeMode } from '../api/settings';
+import { exportBackup, importBackup, openBackupFolder, previewBackup } from '../api/backup';
+import { importCounts, readBackup, type ImportPreview, type ImportStrategy } from '../utils/backup';
 import SegmentedControl from './SegmentedControl.vue';
 import ToggleSwitch from './ToggleSwitch.vue';
 const { t } = useI18n();
@@ -61,7 +63,10 @@ const message = ref('');
 const launchEnabled = ref(false);
 const launchKnown = ref(false);
 const launchBusy = ref(false);
-const disabled = computed(() => !loaded.value || busy.value || !!error.value || launchBusy.value);
+const backupBusy = ref(false);
+const disabled = computed(
+  () => !loaded.value || busy.value || !!error.value || launchBusy.value || backupBusy.value,
+);
 const themes = computed(() =>
   ['system', 'light', 'dark'].map((value) => ({ value, label: t(`settings.themes.${value}`) })),
 );
@@ -112,6 +117,68 @@ async function toggleLaunch(enabled: boolean) {
     await readLaunch();
     launchBusy.value = false;
   }
+}
+
+const picker = ref<HTMLInputElement>();
+const preview = ref<ImportPreview>();
+const fileName = ref('');
+const strategy = ref<ImportStrategy>('merge');
+const backupMessage = ref('');
+const backupError = ref('');
+const backupWarnings = ref<string[]>([]);
+const counts = computed(() => preview.value && importCounts(preview.value, strategy.value));
+
+async function backupAction(action: () => Promise<void>) {
+  if (backupBusy.value) return;
+  backupBusy.value = true;
+  backupMessage.value = '';
+  backupError.value = '';
+  backupWarnings.value = [];
+  try {
+    await action();
+  } catch (cause) {
+    backupError.value = t('settings.backup.error', { detail: String(cause) });
+  } finally {
+    backupBusy.value = false;
+  }
+}
+
+function chooseBackup(event: Event) {
+  const input = event.target as HTMLInputElement;
+  const file = input.files?.[0];
+  input.value = '';
+  if (!file) return;
+  void backupAction(async () => {
+    preview.value = undefined;
+    strategy.value = 'merge';
+    const json = await readBackup(file).catch(() => {
+      throw new Error(t('settings.backup.fileError'));
+    });
+    preview.value = await previewBackup(json);
+    fileName.value = file.name;
+  });
+}
+
+function exportData() {
+  void backupAction(async () => {
+    const result = await exportBackup();
+    backupMessage.value = t('settings.backup.exported', { path: result.path });
+    backupWarnings.value = result.warnings;
+  });
+}
+
+function confirmImport() {
+  const pending = preview.value;
+  if (!pending) return;
+  void backupAction(async () => {
+    preview.value = undefined;
+    const replacing = strategy.value === 'replace';
+    const result = await importBackup(pending.token, strategy.value);
+    choosingEntry.value = false;
+    backupMessage.value = t('settings.backup.imported', { path: result.path });
+    backupWarnings.value = result.warnings;
+    if (replacing) await readLaunch();
+  });
 }
 </script>
 
@@ -230,6 +297,61 @@ async function toggleLaunch(enabled: boolean) {
         />
       </div>
     </fieldset>
+    <fieldset :disabled="backupBusy || busy || launchBusy">
+      <legend>{{ t('settings.backup.group') }}</legend>
+      <div class="settings-row">
+        <span>
+          <strong>{{ t('settings.backup.title') }}</strong>
+          <small>{{ t('settings.backup.description') }}</small>
+        </span>
+        <div class="backup-actions">
+          <button class="btn" type="button" @click="exportData">
+            {{ t('settings.backup.export') }}
+          </button>
+          <button class="btn" type="button" @click="picker?.click()">
+            {{ t('settings.backup.import') }}
+          </button>
+          <button class="btn" type="button" @click="backupAction(openBackupFolder)">
+            {{ t('settings.backup.openFolder') }}
+          </button>
+          <input
+            ref="picker"
+            type="file"
+            accept=".json,application/json"
+            hidden
+            @change="chooseBackup"
+          />
+        </div>
+      </div>
+      <form v-if="preview && counts" class="backup-preview" @submit.prevent="confirmImport">
+        <strong>{{ t('settings.backup.preview', { file: fileName }) }}</strong>
+        <label>
+          <input v-model="strategy" type="radio" value="merge" />
+          {{ t('settings.backup.merge') }}
+        </label>
+        <label>
+          <input v-model="strategy" type="radio" value="replace" />
+          {{ t('settings.backup.replace') }}
+        </label>
+        <small>{{ t(`settings.backup.${strategy}Description`) }}</small>
+        <div role="status">
+          <p>{{ t('settings.backup.entries', { ...counts.entries }) }}</p>
+          <p>{{ t('settings.backup.groups', { ...counts.groups }) }}</p>
+        </div>
+        <div class="backup-actions">
+          <button class="btn" type="submit">{{ t('settings.backup.confirm') }}</button>
+          <button class="btn" type="button" @click="preview = undefined">
+            {{ t('common.cancel') }}
+          </button>
+        </div>
+      </form>
+      <p v-if="backupBusy" role="status">{{ t('common.loading') }}</p>
+      <p v-if="backupMessage" class="backup-result" role="status">{{ backupMessage }}</p>
+      <p v-for="warning in backupWarnings" :key="warning" class="backup-result" role="alert">
+        {{ t('settings.backup.warning', { detail: warning }) }}
+      </p>
+      <p v-if="backupError" class="error-notice backup-result" role="alert">{{ backupError }}</p>
+    </fieldset>
     <fieldset :disabled="permissionBusy">
       <legend>{{ t('reminder.notificationSettings') }}</legend>
       <div class="settings-row">
@@ -332,6 +454,24 @@ legend {
   max-width: 100%;
   min-height: 36px;
   width: 190px;
+}
+.backup-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.backup-preview {
+  display: grid;
+  gap: 8px;
+  margin-top: 14px;
+  font-size: 13px;
+}
+.backup-preview small {
+  color: var(--ts-text-2);
+}
+.backup-preview strong,
+.backup-result {
+  overflow-wrap: anywhere;
 }
 .saved {
   color: var(--ts-teal);

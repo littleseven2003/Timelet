@@ -1,3 +1,4 @@
+mod backup;
 mod persistence;
 mod reminder_commands;
 pub mod reminders;
@@ -32,8 +33,9 @@ pub fn run() {
         ))
         .setup(|app| {
             app.manage(tray::PendingEntryAction::default());
-            settings::init(app.handle())?;
             storage::init(app.handle())?;
+            settings::init(app.handle())?;
+            app.manage(backup::ImportPreview::default());
             tray::init(app.handle())?;
             #[cfg(target_os = "macos")]
             reminder_commands::init(app.handle())?;
@@ -60,6 +62,10 @@ pub fn run() {
             reminder_commands::reminder_pause,
             reminder_commands::reminder_resume,
             reminder_commands::reminder_retry,
+            backup::backup_export,
+            backup::backup_open_folder,
+            backup::backup_preview,
+            backup::backup_import,
             settings::settings_get,
             settings::settings_set,
             tray::show_panel_menu,
