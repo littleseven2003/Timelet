@@ -1,7 +1,23 @@
 <script setup lang="ts">
-// 关于时屿（设计文档 5.9）：定位、理念与本地隐私说明；版本与开源地址在发布准备时补全
+import { ref } from 'vue';
+import { useI18n } from 'vue-i18n';
+import { openUrl } from '@tauri-apps/plugin-opener';
 import appIcon from '../assets/app-icon.png';
 import { version } from '../../package.json';
+
+const { t } = useI18n();
+const sourceUrl = 'https://github.com/littleseven2003/Timelet';
+const sourceError = ref(false);
+const guide = ['entries', 'schedule', 'organize', 'display', 'backup', 'notifications'] as const;
+
+async function openSource() {
+  sourceError.value = false;
+  try {
+    await openUrl(sourceUrl);
+  } catch {
+    sourceError.value = true;
+  }
+}
 </script>
 
 <template>
@@ -9,27 +25,29 @@ import { version } from '../../package.json';
     <div class="about__hero">
       <img class="about__icon" :src="appIcon" alt="" />
       <div>
-        <div class="about__name">时屿</div>
-        <div class="about__wordmark">TIMELET · 倒数日 · 正数日 · 提醒</div>
+        <div class="about__name">{{ t('about.name') }}</div>
+        <div class="about__wordmark">v{{ version }} · GPL-3.0</div>
       </div>
     </div>
 
-    <p class="about__slogan">把重要的日子，安静地放在菜单栏。</p>
+    <p>{{ t('about.intro') }}</p>
 
     <div class="about__block">
-      <h3 class="about__heading">设计理念</h3>
-      <p>每一个重要时刻，都值得被记住。时弧表示仍在进行的时间，小岛是承载它的地方。</p>
+      <h2 class="about__heading">{{ t('about.guide') }}</h2>
+      <ul class="about__guide">
+        <li v-for="topic in guide" :key="topic">{{ t(`about.${topic}`) }}</li>
+      </ul>
     </div>
 
     <div class="about__block">
-      <h3 class="about__heading">本地与隐私</h3>
-      <p>条目与设置仅保存在本机，无需登录账号。</p>
+      <h2 class="about__heading">{{ t('about.privacyHeading') }}</h2>
+      <p>{{ t('about.privacy') }}</p>
     </div>
 
-    <div class="about__block">
-      <h3 class="about__heading">版本</h3>
-      <p>v{{ version }} · GPL-3.0</p>
-    </div>
+    <a :href="sourceUrl" class="about__source" @click.prevent="openSource">
+      {{ t('about.source') }}
+    </a>
+    <p v-if="sourceError" role="alert">{{ t('about.sourceError', { url: sourceUrl }) }}</p>
   </section>
 </template>
 
@@ -65,11 +83,6 @@ import { version } from '../../package.json';
   margin-top: 3px;
 }
 
-.about__slogan {
-  font-size: 14px;
-  margin: 0;
-}
-
 .about__block {
   border-top: 1px solid var(--ts-line);
   padding-top: 12px;
@@ -82,9 +95,22 @@ import { version } from '../../package.json';
   margin: 0 0 6px;
 }
 
-.about__block p {
+.about p,
+.about__guide {
   font-size: 13px;
   margin: 0;
   line-height: 1.6;
+}
+
+.about__guide {
+  display: grid;
+  gap: 8px;
+  padding-inline-start: 1.25em;
+}
+
+.about__source {
+  align-self: flex-start;
+  color: inherit;
+  font-size: 13px;
 }
 </style>
