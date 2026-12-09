@@ -3,6 +3,28 @@ export default {
     name: 'Timelet',
     tagline: 'Keep important days at hand',
   },
+  about: {
+    name: 'Timelet · 时屿',
+    intro: 'Open the quick panel from the menu bar to see your important dates.',
+    guide: 'How to use Timelet',
+    entries:
+      'Create a countdown, an elapsed entry, or a reminder in the main window. A template can fill in a draft for you to edit.',
+    schedule:
+      'Timed countdowns and reminders can repeat daily, on weekdays, weekly, monthly, or yearly. With system notifications enabled, use More options for countdown alerts 7 days and 1 day ahead, or elapsed milestones on anniversaries and every 100 days.',
+    organize:
+      'Manage groups in the sidebar and assign them in the entry editor. Switch to Timeline in the toolbar to see your filtered entries by date.',
+    display:
+      'In Settings → Menu bar / system tray, choose Icon only, Most recently updated entry, or Specific entry. On macOS, the number appears beside the menu bar icon.',
+    backup:
+      'In Settings → Backup and restore, export JSON or choose a backup to preview a merge or replacement. When you confirm, Timelet saves a backup you can reimport before writing any changes.',
+    notifications:
+      'In the macOS app, request permission in Settings → Reminders and notifications. If you previously denied access, enable Timelet in system notification settings. Also turn on System notification for the entry.',
+    privacyHeading: 'Local data and privacy',
+    privacy:
+      'Entries and settings are stored on this device. No account is required. Keep JSON backups private because they contain readable data.',
+    source: 'View source on GitHub',
+    sourceError: 'Could not open the browser. Copy this address to visit: {url}',
+  },
   panel: {
     filteredEmpty: 'No entries match the panel settings. Open the main window to see all entries.',
     brand: 'Timelet',

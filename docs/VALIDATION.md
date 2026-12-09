@@ -1,5 +1,42 @@
 # Timelet 界面与可靠性验收记录
 
+## 2026-12-09 P4-3 发布准备
+
+`chore/release-readiness` 基于 `25ecdf6`，工程验证源代码为 `45789ea`。本机为 macOS 26.6.2（25G83）、Apple Silicon，使用 pnpm 11.9.0。版本字段一致为 `0.1.0`。
+
+### 工程检查
+
+- 通过锁定前端依赖安装、`pnpm lint`、`pnpm test`（42/42）、`pnpm build`、`pnpm check:desktop`。
+- 通过 `cargo fmt --manifest-path src-tauri/Cargo.toml --check`、`cargo clippy --manifest-path src-tauri/Cargo.toml --locked --all-targets -- -D warnings`、`cargo test --manifest-path src-tauri/Cargo.toml --locked --lib`（105/105）。
+- 关于页组件、两份语言文件及四份文档通过 Prettier。当前运行界面为中文，关于页同步维护英文文案。
+
+### macOS Release 安装包
+
+`pnpm bundle:mac` 生成 `src-tauri/target/release/bundle/macos/Timelet.app` 与 `src-tauri/target/release/bundle/dmg/Timelet_0.1.0_aarch64.dmg`。默认沙箱内 DMG 创建脚本失败，允许调用系统磁盘映像服务后重跑通过。
+
+- APP 的标识为 `com.littleseven.timelet`，短版本和构建版本均为 `0.1.0`，可执行文件为 arm64，最低系统声明为 macOS 12.0。已核对 `CFBundleIconName=Timelet`、`Assets.car` 和回退图标 `icon.icns`。
+- `hdiutil verify` 校验通过。只读挂载后比对了 APP 内容及 `Applications` 链接，随后卸载。DMG SHA-256 为 `6728814aefb12fa916fd4792a0e92a75778cb858a4770350aa610fb5aba2d252`。
+- 产物沿用 `--no-sign` 配置。可执行文件仅有链接器生成的 ad-hoc 签名，`Info.plist` 未绑定。历史隔离包出现过该状态下的通知授权失败，见下文 P2-E 实测。
+
+### P3 与 P4 功能验证
+
+以下记录取自各已合入 PR，测试计数对应各自的验证提交。原生通知授权与操作的已有实机结果另见 [P2-E](#2026-12-04-p2-e-macos-提醒回归)。
+
+| 阶段              | 合入提交及来源                                                       | 已记录的验证                                                                                                                                |
+| ----------------- | -------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| P3-1 循环与里程碑 | `bcaae17` [PR #1](https://github.com/littleseven2003/Timelet/pull/1) | 前端 18 项、Rust 85 项通过，覆盖日历锚点、阶段与里程碑规则。新增规则的原生通知投递待验。                                                    |
+| P3-2 分组         | `3b927cc` [PR #2](https://github.com/littleseven2003/Timelet/pull/2) | 前端 19 项、Rust 90 项通过，模拟桌面桥接的浏览器冒烟通过。                                                                                  |
+| P3-3 时线         | `b735f17` [PR #3](https://github.com/littleseven2003/Timelet/pull/3) | 前端 25 项、Rust 90 项通过。用隔离样例验证深浅色、窄窗、键盘切换、组合筛选、提醒操作入口及进度。                                            |
+| P3-4 菜单栏数字   | `96f3cc6` [PR #4](https://github.com/littleseven2003/Timelet/pull/4) | 前端 27 项、Rust 98 项通过。隔离 macOS 应用验证指定条目归档后回落写盘及设置提示，菜单栏数字外观和显示模式切换待验。                         |
+| P4-1 备份恢复     | `9a666db` [PR #5](https://github.com/littleseven2003/Timelet/pull/5) | 前端 31 项、Rust 105 项通过，覆盖 JSON 往返恢复、合并冲突、坏文件、过期预览及写入失败保护。原生文件选择、文件夹定位和导入后的系统状态待验。 |
+| P4-2 条目模板     | `25ecdf6` [PR #6](https://github.com/littleseven2003/Timelet/pull/6) | 前端 42 项、Rust 105 项通过，覆盖三类模板草稿及未授权时保持通知关闭。实际系统权限交互待验。                                                 |
+
+### 发布前人工确认
+
+- 用隔离数据验收拟分发的 macOS APP 安装、首次启动、从旧版升级和重启，检查菜单栏、快捷面板、关于页与源代码入口、图标、自启、设置和数据保留。验证最低系统声明 macOS 12.0。
+- 验证新增循环与里程碑的通知投递、权限拒绝与恢复、模板通知开关、专注模式及睡眠唤醒。核对从系统文件选择器导入、合并和替换后的菜单栏与调度刷新，以及回退备份可恢复。
+- 由维护者决定公网发布、Developer ID 付费签名与公证，并验证分发包的 Gatekeeper 行为和通知授权。Windows 恢复后实机验证原生 x64 User/System 安装、升级、卸载、托盘与启动行为。上述人工验收均在本轮自动执行范围之外。
+
 ## 2026-12-04 P2-E macOS 提醒回归
 
 代码基线 `61605c6`，验证分支 `fix/reminder-regression`。P2-B（`6008a2f`）、P2-C（`9bf6a1b`）和 P2-D（`61605c6`）均已合入本地 `main`。本机为 macOS 26.6.2（25G83）、Apple Silicon。
