@@ -316,6 +316,31 @@ export default {
     clearSearch: 'Clear search',
   },
   settings: {
+    backup: {
+      group: 'Data',
+      title: 'Backup and restore',
+      description: 'Export your Timelet data as JSON, or preview a backup before restoring it.',
+      export: 'Export data',
+      import: 'Choose backup…',
+      openFolder: 'Open backup folder',
+      preview: 'Import preview · {file}',
+      merge: 'Merge',
+      replace: 'Replace',
+      mergeDescription:
+        'Keep local entries and settings. Add new entries and reuse matching groups.',
+      replaceDescription:
+        'Restore entries, groups and settings from the file, including launch at login. Timelet first saves a rollback backup.',
+      entries:
+        'Entries · {added} new, {conflicts} matching, {overwritten} overwritten, {removed} removed',
+      groups:
+        'Groups · {added} new, {conflicts} matching, {overwritten} overwritten, {removed} removed',
+      confirm: 'Confirm import',
+      exported: 'Backup saved to {path}',
+      imported: 'Import complete. Rollback backup saved to {path}',
+      error: 'Backup operation failed. {detail}',
+      fileError: 'Choose a valid UTF-8 JSON file up to 32 MiB.',
+      warning: 'The backup was saved. A system action failed. {detail}',
+    },
     tray: {
       group: 'Menu bar / system tray',
       mode: 'Numeric display',
