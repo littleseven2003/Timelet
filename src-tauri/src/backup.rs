@@ -42,32 +42,7 @@ impl Backup {
         if backup.format != FORMAT || backup.version != VERSION {
             return Err("无法识别备份格式或版本".into());
         }
-        // Live settings allow missing legacy fields. A backup must carry all
-        // exported non-optional preferences so a partial file cannot reset them.
-        #[derive(Deserialize)]
-        struct RequiredEnvelope {
-            #[serde(rename = "data")]
-            _data: RequiredData,
-        }
-        #[derive(Deserialize)]
-        struct RequiredData {
-            #[serde(rename = "settings")]
-            _settings: RequiredSettings,
-        }
-        #[derive(Deserialize)]
-        struct RequiredSettings {
-            #[serde(rename = "launchAtLogin")]
-            _launch_at_login: serde::de::IgnoredAny,
-            #[serde(rename = "hideAppIcon")]
-            _hide_app_icon: serde::de::IgnoredAny,
-            #[serde(rename = "showExpired")]
-            _show_expired: serde::de::IgnoredAny,
-            #[serde(rename = "panelLimit")]
-            _panel_limit: serde::de::IgnoredAny,
-            #[serde(rename = "trayDisplay")]
-            _tray_display: serde::de::IgnoredAny,
-        }
-        serde_json::from_str::<RequiredEnvelope>(json).map_err(|error| error.to_string())?;
+        validate_shape(&serde_json::from_str(json).map_err(|error| error.to_string())?)?;
         validate(&backup.data)?;
         Ok(backup.data)
     }
@@ -95,6 +70,59 @@ impl Backup {
             .map_err(|error| format!("{}：{error}", file.display()))?;
         Ok(file)
     }
+}
+
+fn validate_shape(json: &serde_json::Value) -> Result<(), String> {
+    use serde_json::Value;
+
+    fn object_list(value: Option<&Value>) -> bool {
+        value
+            .and_then(Value::as_array)
+            .is_some_and(|items| items.iter().all(Value::is_object))
+    }
+
+    // Serde structs also accept positional arrays. The public format uses named fields,
+    // and all portable non-optional settings must be present even on older destinations.
+    let data = json
+        .get("data")
+        .and_then(Value::as_object)
+        .ok_or("备份数据必须是对象")?;
+    let settings = data
+        .get("settings")
+        .and_then(Value::as_object)
+        .ok_or("设置必须是对象")?;
+    for key in [
+        "launchAtLogin",
+        "hideAppIcon",
+        "showExpired",
+        "panelLimit",
+        "trayDisplay",
+    ] {
+        if !settings.contains_key(key) {
+            return Err(format!("备份缺少设置字段 {key}"));
+        }
+    }
+
+    let entries = data
+        .get("entries")
+        .and_then(Value::as_array)
+        .ok_or("备份条目必须是数组")?;
+    if entries.iter().any(|entry| {
+        !entry.is_object()
+            || entry
+                .get("notification")
+                .is_some_and(|rule| !rule.is_null() && !rule.is_object())
+    }) || data
+        .get("groups")
+        .is_some_and(|groups| !object_list(Some(groups)))
+        || !object_list(
+            data.get("reminderState")
+                .and_then(|state| state.get("occurrences")),
+        )
+    {
+        return Err("备份条目、分组或提醒必须使用具名字段".into());
+    }
+    Ok(())
 }
 
 fn validate(store: &Store) -> Result<(), String> {
@@ -674,6 +702,23 @@ mod tests {
         );
         assert_eq!(fs::read(path).unwrap(), before);
         assert!(!fixture.root.join("backups").exists());
+    }
+
+    #[test]
+    fn positional_struct_arrays_are_rejected() {
+        let fixture = Fixture::new();
+        let path = Backup::write(sample(), &fixture.root, FORMAT).unwrap();
+        let json: serde_json::Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+
+        let mut malformed = json.clone();
+        malformed["data"]["groups"] = json!([["travel", "Travel"]]);
+        assert!(Backup::parse(&malformed.to_string()).is_err());
+
+        let mut malformed = json;
+        malformed["data"]["settings"] = json!([
+            true, true, false, "dark", 8, {"mode":"specific","entryId":"trip"}, null
+        ]);
+        assert!(Backup::parse(&malformed.to_string()).is_err());
     }
 
     #[test]
