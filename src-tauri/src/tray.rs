@@ -150,16 +150,28 @@ fn open_main_now(app: &AppHandle, action: Option<EntryAction>) {
         return;
     }
 
+    #[cfg(target_os = "macos")]
+    let page = "index.html?titlebar=overlay";
+    #[cfg(not(target_os = "macos"))]
+    let page = "index.html";
+
     let mut builder = tauri::webview::WebviewWindowBuilder::new(
         app,
         "config",
-        tauri::WebviewUrl::App("index.html".into()),
+        tauri::WebviewUrl::App(page.into()),
     )
     .title(format!(
         "时屿 · {}",
         app.config().product_name.as_deref().unwrap_or("Timelet")
     ))
     .min_inner_size(700.0, 520.0);
+
+    #[cfg(target_os = "macos")]
+    {
+        builder = builder
+            .title_bar_style(tauri::TitleBarStyle::Overlay)
+            .hidden_title(true);
+    }
 
     #[cfg(target_os = "windows")]
     {

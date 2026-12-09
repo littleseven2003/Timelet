@@ -125,6 +125,17 @@ body {
   background-color: transparent;
 }
 
+html[data-window='config'] {
+  background-color: var(--ts-surface);
+  -webkit-font-smoothing: auto;
+}
+
+@media (min-resolution: 2dppx) {
+  html[data-window='config'] {
+    -webkit-font-smoothing: antialiased;
+  }
+}
+
 :root {
   color-scheme: light;
 }
