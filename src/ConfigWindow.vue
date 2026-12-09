@@ -25,6 +25,7 @@ import AboutSection from './components/AboutSection.vue';
 import appIcon from './assets/app-icon.png';
 
 const { t, locale } = useI18n();
+const overlayTitlebar = new URLSearchParams(window.location.search).get('titlebar') === 'overlay';
 const {
   entries,
   entryGroups,
@@ -529,8 +530,12 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="workspace">
+  <div class="workspace" :class="{ 'workspace--overlay': overlayTitlebar }">
     <IslandAtmosphere :strength="editing ? 0.65 : 1" />
+    <template v-if="overlayTitlebar">
+      <div class="titlebar-drag titlebar-drag--sidebar" aria-hidden="true" data-tauri-drag-region />
+      <div class="titlebar-drag" aria-hidden="true" data-tauri-drag-region />
+    </template>
     <aside class="sidebar">
       <div class="brand">
         <img :src="appIcon" alt="" />
@@ -1202,5 +1207,20 @@ nav {
   .main-content {
     padding-inline: 12px;
   }
+}
+.workspace--overlay {
+  grid-template-rows: 36px minmax(0, 1fr);
+}
+.titlebar-drag {
+  position: relative;
+  user-select: none;
+}
+.titlebar-drag--sidebar {
+  background: var(--ts-rail);
+  border-right: 1px solid var(--ts-line);
+}
+.workspace--overlay .sidebar,
+.workspace--overlay .main-content {
+  padding-top: 6px;
 }
 </style>
