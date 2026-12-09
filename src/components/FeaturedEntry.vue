@@ -196,8 +196,9 @@ const arcValueParts = computed(() => {
   font-variant-numeric: tabular-nums;
 }
 .arc svg {
-  width: 144px;
-  height: 134px;
+  display: block;
+  width: 100%;
+  height: 100%;
 }
 .arc__track,
 .arc__fill {
@@ -346,10 +347,33 @@ const arcValueParts = computed(() => {
     gap: 14px;
     padding-inline: 20px 14px;
   }
-  .feature:not(.compact) .arc {
-    transform: scale(0.88);
-    transform-origin: right center;
-    margin-left: -18px;
+  .arc {
+    width: 126px;
+    height: 117px;
+  }
+  .arc__number {
+    top: 27px;
+    font-size: 37px;
+  }
+  .arc__number small {
+    margin-top: 7px;
+  }
+  .arc__number--timed {
+    top: 21px;
+    left: 22px;
+    width: 78px;
+    height: 65px;
+    gap: 5px;
+    font-size: 20px;
+  }
+  .arc__number--timed small {
+    margin-top: 0;
+  }
+  .arc__start {
+    left: 8px;
+  }
+  .arc__end {
+    right: 6px;
   }
 }
 </style>

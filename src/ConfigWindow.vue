@@ -943,7 +943,7 @@ onBeforeUnmount(() => {
 }
 .brand small {
   display: block;
-  font-size: 8px;
+  font-size: 10px;
   letter-spacing: 0.17em;
   color: var(--ts-text-2);
   margin-top: 4px;

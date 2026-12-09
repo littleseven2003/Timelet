@@ -22,4 +22,6 @@ function resolveRoot() {
   return App;
 }
 
-createApp(resolveRoot()).use(i18n).mount('#app');
+const root = resolveRoot();
+if (root === ConfigWindow) document.documentElement.dataset.window = 'config';
+createApp(root).use(i18n).mount('#app');
