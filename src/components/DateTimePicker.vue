@@ -20,8 +20,12 @@ const emit = defineEmits<{
   (e: 'update:time', value: string): void;
 }>();
 
-const { t } = useI18n();
-const weekdayLabels = ['一', '二', '三', '四', '五', '六', '日'];
+const { t, locale } = useI18n();
+const weekdayLabels = computed(() => {
+  const format = new Intl.DateTimeFormat(locale.value, { weekday: 'short', timeZone: 'UTC' });
+  // 2024-01-01 是周一，与网格起始列一致。
+  return Array.from({ length: 7 }, (_, index) => format.format(Date.UTC(2024, 0, 1 + index)));
+});
 
 const viewYear = ref(new Date().getFullYear());
 const viewMonth = ref(new Date().getMonth()); // 0 基
@@ -71,7 +75,11 @@ const cells = computed<DayCell[]>(() => {
   });
 });
 
-const monthLabel = computed(() => `${viewYear.value} 年 ${viewMonth.value + 1} 月`);
+const monthLabel = computed(() =>
+  new Intl.DateTimeFormat(locale.value, { year: 'numeric', month: 'long' }).format(
+    new Date(viewYear.value, viewMonth.value, 1),
+  ),
+);
 
 function shiftMonth(delta: number) {
   const next = new Date(viewYear.value, viewMonth.value + delta, 1);
@@ -187,11 +195,21 @@ function setNow() {
     </div>
 
     <div class="picker__header">
-      <button class="picker__nav" type="button" aria-label="上一月" @click="shiftMonth(-1)">
+      <button
+        class="picker__nav"
+        type="button"
+        :aria-label="t('config.previousMonth')"
+        @click="shiftMonth(-1)"
+      >
         ‹
       </button>
       <span class="picker__month">{{ monthLabel }}</span>
-      <button class="picker__nav" type="button" aria-label="下一月" @click="shiftMonth(1)">
+      <button
+        class="picker__nav"
+        type="button"
+        :aria-label="t('config.nextMonth')"
+        @click="shiftMonth(1)"
+      >
         ›
       </button>
     </div>
@@ -323,15 +341,15 @@ function setNow() {
 }
 
 .picker__chip:hover {
-  background-color: rgba(42, 156, 219, 0.08);
-  border-color: rgba(42, 156, 219, 0.45);
+  background-color: var(--ts-hover);
+  border-color: var(--ts-blue);
 }
 
 .picker__now {
   border: none;
   background: none;
   font-size: 12px;
-  color: var(--ts-primary-text);
+  color: var(--ts-blue);
   cursor: pointer;
   padding: 4px 6px;
   border-radius: 6px;
@@ -339,7 +357,7 @@ function setNow() {
 }
 
 .picker__now:hover {
-  background-color: rgba(42, 156, 219, 0.08);
+  background-color: var(--ts-hover);
 }
 
 .picker__header {
@@ -366,7 +384,7 @@ function setNow() {
 }
 
 .picker__nav:hover {
-  background-color: rgba(0, 0, 0, 0.05);
+  background-color: var(--ts-hover);
 }
 
 .picker__grid {
@@ -378,7 +396,7 @@ function setNow() {
 .picker__weekday {
   font-size: 11px;
   text-align: center;
-  opacity: 0.5;
+  color: var(--ts-text-2);
   padding: 2px 0;
 }
 
@@ -393,8 +411,8 @@ function setNow() {
   font-variant-numeric: tabular-nums;
 }
 
-.picker__day:hover {
-  background-color: rgba(0, 0, 0, 0.06);
+.picker__day:not(.picker__day--selected):hover {
+  background-color: var(--ts-hover);
 }
 
 .picker__day--dim {
@@ -402,7 +420,8 @@ function setNow() {
 }
 
 .picker__day--today {
-  font-weight: 700;
+  font-weight: 600;
+  box-shadow: inset 0 0 0 1px var(--ts-blue);
 }
 
 .picker__day--selected {
@@ -411,12 +430,13 @@ function setNow() {
 }
 
 .picker__day--selected:hover {
-  filter: brightness(1.08);
+  filter: brightness(0.95);
 }
 
 .picker__time {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 6px;
   margin-top: 10px;
   padding-top: 10px;
@@ -429,7 +449,6 @@ function setNow() {
   border: 1px solid var(--ts-line);
   border-radius: 6px;
   background-color: var(--ts-surface);
-  overflow: hidden;
 }
 
 .tstep__value {
@@ -443,12 +462,6 @@ function setNow() {
   padding: 4px 0;
 }
 
-/* 隐藏数字输入的原生上下箭头 */
-.tstep__value::-webkit-outer-spin-button,
-.tstep__value::-webkit-inner-spin-button {
-  appearance: none;
-}
-
 .tstep__btns {
   display: flex;
   flex-direction: column;
@@ -460,16 +473,27 @@ function setNow() {
   background: none;
   font-size: 7px;
   line-height: 1;
+  min-width: 24px;
+  min-height: 20px;
   padding: 0 4px;
   cursor: pointer;
-  color: inherit;
-  opacity: 0.55;
+  color: var(--ts-text-2);
   flex: 1;
 }
 
+.tstep__btn:first-child {
+  border-start-end-radius: 5px;
+}
+.tstep__btn:last-child {
+  border-end-end-radius: 5px;
+}
 .tstep__btn:hover {
-  opacity: 1;
-  background-color: rgba(42, 156, 219, 0.1);
+  background-color: var(--ts-hover);
+}
+.tstep__btn:focus-visible,
+.tstep__value:focus-visible {
+  background-color: var(--ts-focus);
+  outline-offset: -2px;
 }
 
 .picker__colon {
