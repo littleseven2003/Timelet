@@ -258,6 +258,7 @@ pub(crate) fn apply_icon_visibility(app: &AppHandle, hidden: bool) -> Result<(),
 #[tauri::command]
 pub async fn settings_set(
     app: AppHandle,
+    mutation_id: Option<String>,
     settings: Settings,
     tray_display: Option<TrayDisplay>,
 ) -> Result<(), String> {
@@ -272,7 +273,7 @@ pub async fn settings_set(
     .await
     .map_err(|error| error.to_string())??;
     // 数据已经保存，广播失败不能被误报为写入失败。
-    let _ = app.emit("settings-changed", ());
+    let _ = app.emit("settings-changed", mutation_id.as_deref());
     Ok(())
 }
 

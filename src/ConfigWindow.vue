@@ -14,6 +14,7 @@ import { useI18n } from 'vue-i18n';
 import { invoke } from '@tauri-apps/api/core';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import { getCurrentWindow } from '@tauri-apps/api/window';
+import { getReminderHistory } from './api/entries';
 import type { Entry, EntryType, Occurrence } from './types/entry';
 import { createDraft, useEntries } from './composables/useEntries';
 import { useClock } from './composables/useClock';
@@ -127,9 +128,30 @@ const { structureNow, refresh: refreshStructure } = useStructureClock(now, () =>
   nextStructureBoundary(active.value, now.value, timingFor),
 );
 watch(active, refreshStructure, { flush: 'post' });
+const completedHistory = ref<Occurrence[] | null>(null);
+const historyError = ref('');
+const historyRetry = ref(0);
+watch(
+  [() => (nav.value === 'completed' ? reminders.value?.historyVersion : undefined), historyRetry],
+  async ([version], _, onCleanup) => {
+    completedHistory.value = null;
+    historyError.value = '';
+    if (!version) return;
+    let current = true;
+    onCleanup(() => {
+      current = false;
+    });
+    try {
+      const history = await getReminderHistory();
+      if (current) completedHistory.value = history;
+    } catch (cause) {
+      if (current) historyError.value = String(cause);
+    }
+  },
+);
 const completed = computed(() => {
   const byId = new Map(unarchived.value.map((entry) => [entry.id, entry]));
-  return (reminders.value?.reminderState.occurrences ?? [])
+  return (completedHistory.value ?? [])
     .flatMap((occurrence) => {
       const entry = byId.get(occurrence.entryId);
       return occurrence.status === 'completed' &&
@@ -161,7 +183,7 @@ const counts = computed(() => {
     countdown,
     elapsed,
     reminder,
-    completed: completed.value.length,
+    completed: reminders.value?.completedCount ?? 0,
     archive: entries.value.length - unarchived.value.length,
   };
 });
@@ -919,10 +941,14 @@ onBeforeUnmount(() => {
         </footer>
       </template>
       <template v-else-if="nav === 'completed'">
-        <p v-if="!reminders && !reminderError" class="empty" role="status">
+        <div v-if="historyError" class="error-notice" role="alert">
+          <p>{{ historyError }}</p>
+          <button class="btn" type="button" @click="historyRetry++">{{ t('common.retry') }}</button>
+        </div>
+        <p v-else-if="!completedHistory && !reminderError" class="empty" role="status">
           {{ t('common.loading') }}
         </p>
-        <p v-else-if="reminders && !completed.length" class="empty">
+        <p v-else-if="completedHistory && !completed.length" class="empty">
           {{ t('reminder.completedEmpty') }}
         </p>
         <ul v-else class="order-list completed-list">

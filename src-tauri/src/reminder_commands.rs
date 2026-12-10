@@ -3,7 +3,9 @@ use serde::Serialize;
 use tauri::{AppHandle, Emitter, State};
 
 use crate::{
-    reminders::{calculate_schedule, ReminderSchedule, ReminderState},
+    reminders::{
+        calculate_schedule, Occurrence, OccurrenceStatus, ReminderProjection, ReminderSchedule,
+    },
     storage::{Entry, EntryStore},
 };
 
@@ -27,7 +29,8 @@ pub(crate) struct EntrySchedule {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct ReminderSnapshot {
-    reminder_state: ReminderState,
+    #[serde(flatten)]
+    projection: ReminderProjection,
     schedules: Vec<EntrySchedule>,
 }
 
@@ -37,11 +40,6 @@ pub(crate) struct PermissionStatus {
     authorization: String,
     alerts_enabled: bool,
     notification_center_enabled: bool,
-}
-
-// 供其他异步入口复用；读取与计划计算统一放到阻塞线程。
-pub(crate) async fn reminder_snapshot_data(store: EntryStore) -> Result<ReminderSnapshot, String> {
-    run_blocking(move || build_reminder_snapshot(&store)).await
 }
 
 fn build_reminder_snapshot(store: &EntryStore) -> Result<ReminderSnapshot, String> {
@@ -58,7 +56,7 @@ fn build_reminder_snapshot(store: &EntryStore) -> Result<ReminderSnapshot, Strin
         })
         .collect();
     Ok(ReminderSnapshot {
-        reminder_state: snapshot.reminder_state,
+        projection: snapshot.reminder_state.into_projection(),
         schedules,
     })
 }
@@ -67,8 +65,21 @@ fn build_reminder_snapshot(store: &EntryStore) -> Result<ReminderSnapshot, Strin
 pub(crate) async fn reminder_snapshot(
     state: State<'_, EntryStore>,
 ) -> Result<ReminderSnapshot, String> {
-    // 保持命令响应结构不变，并避免占用前端 IPC 的 UI 线程。
-    reminder_snapshot_data(state.inner().clone()).await
+    let store = state.inner().clone();
+    run_blocking(move || build_reminder_snapshot(&store)).await
+}
+
+#[tauri::command]
+pub(crate) async fn reminder_history(
+    state: State<'_, EntryStore>,
+) -> Result<Vec<Occurrence>, String> {
+    let store = state.inner().clone();
+    run_blocking(move || {
+        let mut history = store.0.read()?.reminder_state.occurrences;
+        history.retain(|occurrence| occurrence.status == OccurrenceStatus::Completed);
+        Ok(history)
+    })
+    .await
 }
 
 #[tauri::command]
@@ -153,6 +164,7 @@ pub(crate) fn reminder_open_settings(app: AppHandle) -> Result<(), String> {
 #[tauri::command]
 pub(crate) async fn reminder_complete(
     app: AppHandle,
+    mutation_id: Option<String>,
     state: State<'_, EntryStore>,
     entry_id: String,
     occurrence_id: String,
@@ -161,7 +173,12 @@ pub(crate) async fn reminder_complete(
     let store = state.inner().clone();
     run_blocking(move || {
         let changed = store.complete(&entry_id, &occurrence_id, &expected_updated_at)?;
-        Ok(publish(&app, changed, Some(occurrence_id)))
+        Ok(publish(
+            &app,
+            changed,
+            Some(occurrence_id),
+            mutation_id.as_deref(),
+        ))
     })
     .await
 }
@@ -169,6 +186,7 @@ pub(crate) async fn reminder_complete(
 #[tauri::command]
 pub(crate) async fn reminder_revoke(
     app: AppHandle,
+    mutation_id: Option<String>,
     state: State<'_, EntryStore>,
     entry_id: String,
     occurrence_id: String,
@@ -177,7 +195,7 @@ pub(crate) async fn reminder_revoke(
     let store = state.inner().clone();
     run_blocking(move || {
         let changed = store.revoke(&entry_id, &occurrence_id, &expected_updated_at)?;
-        Ok(publish(&app, changed, None))
+        Ok(publish(&app, changed, None, mutation_id.as_deref()))
     })
     .await
 }
@@ -185,6 +203,7 @@ pub(crate) async fn reminder_revoke(
 #[tauri::command]
 pub(crate) async fn reminder_snooze(
     app: AppHandle,
+    mutation_id: Option<String>,
     state: State<'_, EntryStore>,
     entry_id: String,
     occurrence_id: String,
@@ -195,7 +214,12 @@ pub(crate) async fn reminder_snooze(
     run_blocking(move || {
         let until = snooze_until(Utc::now(), minutes)?;
         let changed = store.snooze(&entry_id, &occurrence_id, until, &expected_updated_at)?;
-        Ok(publish(&app, changed, Some(occurrence_id)))
+        Ok(publish(
+            &app,
+            changed,
+            Some(occurrence_id),
+            mutation_id.as_deref(),
+        ))
     })
     .await
 }
@@ -203,6 +227,7 @@ pub(crate) async fn reminder_snooze(
 #[tauri::command]
 pub(crate) async fn reminder_pause(
     app: AppHandle,
+    mutation_id: Option<String>,
     state: State<'_, EntryStore>,
     until: DateTime<Utc>,
 ) -> Result<bool, String> {
@@ -211,7 +236,12 @@ pub(crate) async fn reminder_pause(
         if until <= Utc::now() {
             return Err("暂停截止时间必须在未来".into());
         }
-        Ok(publish(&app, store.pause(until)?, None))
+        Ok(publish(
+            &app,
+            store.pause(until)?,
+            None,
+            mutation_id.as_deref(),
+        ))
     })
     .await
 }
@@ -219,15 +249,17 @@ pub(crate) async fn reminder_pause(
 #[tauri::command]
 pub(crate) async fn reminder_resume(
     app: AppHandle,
+    mutation_id: Option<String>,
     state: State<'_, EntryStore>,
 ) -> Result<bool, String> {
     let store = state.inner().clone();
-    run_blocking(move || Ok(publish(&app, store.resume()?, None))).await
+    run_blocking(move || Ok(publish(&app, store.resume()?, None, mutation_id.as_deref()))).await
 }
 
 #[tauri::command]
 pub(crate) async fn reminder_retry(
     app: AppHandle,
+    mutation_id: Option<String>,
     state: State<'_, EntryStore>,
     entry_id: String,
     occurrence_id: String,
@@ -240,7 +272,7 @@ pub(crate) async fn reminder_retry(
         if !changed {
             native::wake(&app);
         }
-        Ok(publish(&app, changed, None))
+        Ok(publish(&app, changed, None, mutation_id.as_deref()))
     })
     .await
 }
@@ -254,7 +286,12 @@ fn snooze_until(now: DateTime<Utc>, minutes: Option<u32>) -> Result<DateTime<Utc
         .ok_or_else(|| "稍后时间超出可用范围".into())
 }
 
-fn publish(app: &AppHandle, changed: bool, withdraw: Option<String>) -> bool {
+fn publish(
+    app: &AppHandle,
+    changed: bool,
+    withdraw: Option<String>,
+    mutation_id: Option<&str>,
+) -> bool {
     if changed {
         #[cfg(target_os = "macos")]
         {
@@ -267,7 +304,7 @@ fn publish(app: &AppHandle, changed: bool, withdraw: Option<String>) -> bool {
         }
         #[cfg(not(target_os = "macos"))]
         let _ = withdraw;
-        let _ = app.emit(CHANGED, ());
+        let _ = app.emit(CHANGED, mutation_id);
     }
     changed
 }
@@ -308,7 +345,7 @@ mod native {
     use super::*;
     use crate::{
         notifications::{self, NotificationAction, NotificationResponse, ReminderNotification},
-        reminders::{DeliveryStatus, OccurrenceStatus},
+        reminders::DeliveryStatus,
         scheduler::{
             NotificationAdapter, Scheduler, SubmitResult, SystemNotifications, SystemRequest,
         },
@@ -444,16 +481,16 @@ mod native {
                 let adapter = MacNotifications;
                 let mut last_error = None;
                 while !stopped.load(Ordering::Acquire) {
-                    if clock_changed.swap(false, Ordering::AcqRel) {
+                    let reset_clock = clock_changed.swap(false, Ordering::AcqRel);
+                    if reset_clock {
                         scheduler.clock_changed();
-                        let _ = handle.emit(CHANGED, ());
                     }
                     let wait = {
                         let store = handle.state::<EntryStore>();
                         match scheduler.tick(&store, &adapter, Utc::now(), &Local) {
                             Ok(outcome) => {
                                 last_error = None;
-                                if outcome.changed {
+                                if outcome.changed || reset_clock {
                                     let _ = handle.emit(CHANGED, ());
                                 }
                                 outcome.wake_at.map(|wake_at| {
@@ -536,7 +573,7 @@ mod native {
                     return Ok(());
                 }
                 if !opens_window {
-                    publish(app, true, Some(response.request_id));
+                    publish(app, true, Some(response.request_id), None);
                     return Ok(());
                 }
                 Some(response.entry_id)

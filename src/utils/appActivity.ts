@@ -3,7 +3,7 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
 
 // 启动、获焦、可见性与原生事件统一入口：每种事件只注册一个底层监听，
 // 同步任务按数据域合并，隐藏的快捷面板只记账、不再发 IPC。
-type Scope = 'entries' | 'settings' | 'reminders';
+type Scope = 'entries' | 'settings' | 'reminders' | 'permission';
 type ScopeRequest = Scope | 'all';
 type Task = { scope: Scope; run: () => void | Promise<void> };
 type ActiveListener = (active: boolean) => void;
@@ -19,7 +19,22 @@ const tasks = new Set<Task>();
 const activeListeners = new Set<ActiveListener>();
 const channels = new Map<string, EventChannel>();
 const pending = new Set<Scope>();
-const SCOPES: Scope[] = ['entries', 'settings', 'reminders'];
+const SCOPES: Scope[] = ['entries', 'settings', 'reminders', 'permission'];
+const localMutations = new Set<string>();
+
+export function createMutationId() {
+  const id = crypto.randomUUID();
+  localMutations.add(id);
+  if (localMutations.size > 32) {
+    const oldest = localMutations.values().next();
+    if (!oldest.done) localMutations.delete(oldest.value);
+  }
+  return id;
+}
+
+export function isLocalMutation(id: unknown) {
+  return typeof id === 'string' && localMutations.delete(id);
+}
 const FOCUS_DEDUPE_MS = 500;
 
 let started = false;
@@ -185,8 +200,10 @@ export function markPanelWindow() {
   })
     .then(async () => {
       const before = visibilityEvents;
-      const visible = await getCurrentWindow().isVisible();
-      if (before === visibilityEvents) {
+      const visible = await getCurrentWindow()
+        .isVisible()
+        .catch(() => undefined);
+      if (typeof visible === 'boolean' && before === visibilityEvents) {
         panelHidden = !visible;
         applyActive();
       }

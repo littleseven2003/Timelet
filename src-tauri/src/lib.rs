@@ -65,6 +65,7 @@ pub fn run() {
             storage::group_rename,
             storage::group_delete,
             reminder_commands::reminder_snapshot,
+            reminder_commands::reminder_history,
             reminder_commands::reminder_preview,
             reminder_commands::reminder_permission,
             reminder_commands::reminder_request_permission,

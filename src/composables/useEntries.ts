@@ -10,7 +10,14 @@ import {
   saveEntry,
   setNearIsleEntry,
 } from '../api/entries';
-import { registerSyncTask, requestSync, subscribeNativeEvent } from '../utils/appActivity';
+import {
+  createMutationId,
+  isAppActive,
+  isLocalMutation,
+  registerSyncTask,
+  requestSync,
+  subscribeNativeEvent,
+} from '../utils/appActivity';
 
 const entries = ref<Entry[]>([]);
 const entryGroups = ref<EntryGroup[]>([]);
@@ -46,12 +53,10 @@ async function reload() {
 }
 
 function ensureChangeListener() {
-  if (stopChange) return Promise.resolve();
   if (listening) return listening;
-  const subscription = subscribeNativeEvent('entries-changed', () => {
-    // 本地写入会由 mutate 在命令返回后统一重读，避免事件与调用方同时刷新。
-    if (busy.value) return;
-    requestSync('entries');
+  if (stopChange) return Promise.resolve();
+  const subscription = subscribeNativeEvent('entries-changed', (id) => {
+    if (!isLocalMutation(id)) requestSync('entries');
   });
   stopChange = subscription.stop;
   listening = subscription.ready
@@ -71,18 +76,16 @@ function ensureChangeListener() {
 
 async function retry() {
   await ensureChangeListener();
-  await reload();
+  if (isAppActive()) await reload();
 }
-async function mutate(action: () => Promise<void>) {
+async function mutate(action: (mutationId: string) => Promise<void>) {
   if (busy.value) throw new Error('操作正在保存，请稍候');
   busy.value = true;
   try {
-    await action();
-    await reload();
-  } catch (cause) {
-    await reload();
-    throw cause;
+    await action(createMutationId());
   } finally {
+    if (isAppActive()) await reload();
+    else requestSync('entries');
     busy.value = false;
   }
 }
@@ -108,11 +111,12 @@ export function useEntries() {
     const updatedAt = new Date(
       Math.max(Date.now(), Number.isFinite(previous) ? previous + 1 : 0),
     ).toISOString();
-    return mutate(() => saveEntry({ ...entry, updatedAt }, expectedUpdatedAt, nearIsle));
+    return mutate((id) => saveEntry({ ...entry, updatedAt }, expectedUpdatedAt, nearIsle, id));
   };
-  const remove = (id: string) => mutate(() => deleteEntry(id));
-  const setNearIsle = (id?: string) => mutate(() => setNearIsleEntry(id));
-  const reorder = (ids: string[], reset = false) => mutate(() => reorderEntries(ids, reset));
+  const remove = (id: string) => mutate((mutationId) => deleteEntry(id, mutationId));
+  const setNearIsle = (id?: string) => mutate((mutationId) => setNearIsleEntry(id, mutationId));
+  const reorder = (ids: string[], reset = false) =>
+    mutate((mutationId) => reorderEntries(ids, reset, mutationId));
   const setArchive = async (id: string, archived: boolean) => {
     const target = entries.value.find((entry) => entry.id === id);
     if (target) await upsert({ ...target, archived, updatedAt: new Date().toISOString() });
@@ -138,11 +142,11 @@ export function useEntries() {
   return {
     entries,
     entryGroups,
-    createGroup: (name: string) => mutate(() => createEntryGroup(name)),
+    createGroup: (name: string) => mutate((mutationId) => createEntryGroup(name, mutationId)),
     renameGroup: (id: string, name: string, expectedName: string) =>
-      mutate(() => renameEntryGroup(id, name, expectedName)),
+      mutate((mutationId) => renameEntryGroup(id, name, expectedName, mutationId)),
     deleteGroup: (id: string, expectedName: string) =>
-      mutate(() => deleteEntryGroup(id, expectedName)),
+      mutate((mutationId) => deleteEntryGroup(id, expectedName, mutationId)),
     nearIsleEntryId,
     loaded,
     loading,

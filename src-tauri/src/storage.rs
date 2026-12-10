@@ -1081,6 +1081,7 @@ pub async fn entry_list(app: AppHandle) -> Result<EntryListSnapshot, String> {
 #[tauri::command]
 pub async fn entry_save(
     app: AppHandle,
+    mutation_id: Option<String>,
     entry: Entry,
     expected_updated_at: Option<String>,
     near_isle: Option<bool>,
@@ -1102,12 +1103,16 @@ pub async fn entry_save(
     })
     .await
     .map_err(|error| error.to_string())??;
-    notify_changed(&app);
+    notify_changed(&app, mutation_id.as_deref());
     Ok(())
 }
 
 #[tauri::command]
-pub async fn entry_delete(app: AppHandle, id: String) -> Result<(), String> {
+pub async fn entry_delete(
+    app: AppHandle,
+    mutation_id: Option<String>,
+    id: String,
+) -> Result<(), String> {
     let handle = app.clone();
     tauri::async_runtime::spawn_blocking(move || {
         handle.state::<EntryStore>().0.change(|store| {
@@ -1117,12 +1122,16 @@ pub async fn entry_delete(app: AppHandle, id: String) -> Result<(), String> {
     })
     .await
     .map_err(|error| error.to_string())??;
-    notify_changed(&app);
+    notify_changed(&app, mutation_id.as_deref());
     Ok(())
 }
 
 #[tauri::command]
-pub async fn entry_set_near_isle(app: AppHandle, id: Option<String>) -> Result<(), String> {
+pub async fn entry_set_near_isle(
+    app: AppHandle,
+    mutation_id: Option<String>,
+    id: Option<String>,
+) -> Result<(), String> {
     let handle = app.clone();
     tauri::async_runtime::spawn_blocking(move || {
         handle
@@ -1132,23 +1141,28 @@ pub async fn entry_set_near_isle(app: AppHandle, id: Option<String>) -> Result<(
     })
     .await
     .map_err(|error| error.to_string())??;
-    notify_changed(&app);
+    notify_changed(&app, mutation_id.as_deref());
     Ok(())
 }
 
 #[tauri::command]
-pub async fn group_create(app: AppHandle, name: String) -> Result<(), String> {
+pub async fn group_create(
+    app: AppHandle,
+    mutation_id: Option<String>,
+    name: String,
+) -> Result<(), String> {
     let handle = app.clone();
     tauri::async_runtime::spawn_blocking(move || handle.state::<EntryStore>().group_create(&name))
         .await
         .map_err(|error| error.to_string())??;
-    notify_changed(&app);
+    notify_changed(&app, mutation_id.as_deref());
     Ok(())
 }
 
 #[tauri::command]
 pub async fn group_rename(
     app: AppHandle,
+    mutation_id: Option<String>,
     id: String,
     name: String,
     expected_name: String,
@@ -1161,12 +1175,17 @@ pub async fn group_rename(
     })
     .await
     .map_err(|error| error.to_string())??;
-    notify_changed(&app);
+    notify_changed(&app, mutation_id.as_deref());
     Ok(())
 }
 
 #[tauri::command]
-pub async fn group_delete(app: AppHandle, id: String, expected_name: String) -> Result<(), String> {
+pub async fn group_delete(
+    app: AppHandle,
+    mutation_id: Option<String>,
+    id: String,
+    expected_name: String,
+) -> Result<(), String> {
     let handle = app.clone();
     tauri::async_runtime::spawn_blocking(move || {
         handle
@@ -1175,17 +1194,18 @@ pub async fn group_delete(app: AppHandle, id: String, expected_name: String) -> 
     })
     .await
     .map_err(|error| error.to_string())??;
-    notify_changed(&app);
+    notify_changed(&app, mutation_id.as_deref());
     Ok(())
 }
 
-fn notify_changed(app: &AppHandle) {
-    let _ = app.emit("entries-changed", ());
+fn notify_changed(app: &AppHandle, mutation_id: Option<&str>) {
+    let _ = app.emit("entries-changed", mutation_id);
 }
 
 #[tauri::command]
 pub async fn entry_reorder(
     app: AppHandle,
+    mutation_id: Option<String>,
     ids: Vec<String>,
     reset: Option<bool>,
 ) -> Result<(), String> {
@@ -1221,7 +1241,7 @@ pub async fn entry_reorder(
     })
     .await
     .map_err(|error| error.to_string())??;
-    notify_changed(&app);
+    notify_changed(&app, mutation_id.as_deref());
     Ok(())
 }
 

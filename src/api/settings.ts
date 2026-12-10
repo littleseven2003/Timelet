@@ -21,5 +21,8 @@ export interface AppSettings {
 
 export const getSettings = () => invoke<AppSettings>('settings_get');
 
-export const saveSettings = (settings: AppSettings, trayDisplay?: TrayDisplay) =>
-  invoke<void>('settings_set', { settings, trayDisplay });
+export const saveSettings = (
+  settings: AppSettings,
+  trayDisplay?: TrayDisplay,
+  mutationId?: string,
+) => invoke<void>('settings_set', { settings, trayDisplay, mutationId });

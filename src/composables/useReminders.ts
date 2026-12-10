@@ -16,7 +16,9 @@ import {
 import type { Entry, Occurrence, ReminderPermission, ReminderSnapshot } from '../types/entry';
 import type { EntryTiming } from '../utils/entries';
 import {
+  createMutationId,
   isAppActive,
+  isLocalMutation,
   onAppActiveChange,
   registerSyncTask,
   requestSync,
@@ -38,52 +40,40 @@ let users = 0;
 let timer: ReturnType<typeof setInterval> | undefined;
 let subscribing: Promise<void> | undefined;
 let stopTask: (() => void) | undefined;
+let stopPermission: (() => void) | undefined;
 let stopActive: (() => void) | undefined;
 const listeners = new Map<string, () => void>();
 
 const schedules = computed(
   () => new Map(snapshot.value?.schedules.map(({ entryId, schedule }) => [entryId, schedule])),
 );
-type OccurrenceSummary = { revision: string; completed: boolean; pending?: Occurrence };
-const occurrences = computed(() => {
-  const byEntry = new Map<string, OccurrenceSummary>();
-  for (const occurrence of snapshot.value?.reminderState.occurrences ?? []) {
-    const summary = byEntry.get(occurrence.entryId) ?? {
-      revision: occurrence.revision,
-      completed: false,
-    };
-    if (occurrence.status === 'completed') summary.completed = true;
-    else if (!summary.pending || comparePending(occurrence, summary.pending) < 0) {
-      summary.pending = occurrence;
-    }
-    byEntry.set(occurrence.entryId, summary);
-  }
-  return byEntry;
-});
-
-function forEntry(entry: Entry) {
-  if (entry.archived || !entry.notification) return;
-  const summary = occurrences.value.get(entry.id);
-  return summary?.revision === entry.notification.revision ? summary : undefined;
-}
-
-function needsAttention(occurrence: Occurrence) {
-  return occurrence.delivery === 'failed' || occurrence.delivery === 'needsConfirmation';
-}
-
-function comparePending(a: Occurrence, b: Occurrence) {
-  return (
-    Number(needsAttention(b)) - Number(needsAttention(a)) ||
-    Date.parse(a.effectiveAt) - Date.parse(b.effectiveAt)
-  );
-}
+const occurrences = computed(
+  () =>
+    new Map(
+      snapshot.value?.reminderState.occurrences.map((occurrence) => [
+        occurrence.entryId,
+        occurrence,
+      ]),
+    ),
+);
+const completedRevisions = computed(
+  () => new Map(Object.entries(snapshot.value?.completedEntries ?? {})),
+);
 
 function pendingFor(entry: Entry) {
-  return forEntry(entry)?.pending;
+  const occurrence = occurrences.value.get(entry.id);
+  if (entry.archived || occurrence?.revision !== entry.notification?.revision) return;
+  return occurrence;
 }
 
 function isCompleted(entry: Entry) {
-  return entry.entryType === 'reminder' && !entry.repeat && !!forEntry(entry)?.completed;
+  return (
+    !entry.archived &&
+    !!entry.notification &&
+    entry.entryType === 'reminder' &&
+    !entry.repeat &&
+    completedRevisions.value.get(entry.id) === entry.notification.revision
+  );
 }
 
 function timingFor(entry: Entry): EntryTiming | undefined {
@@ -115,22 +105,15 @@ async function refreshSnapshot() {
 }
 
 function subscribe() {
+  if (subscribing) return subscribing;
   if (listeners.size) return Promise.resolve();
-  subscribing ??= (async () => {
+  subscribing = (async () => {
     const events = [
-      [
-        'entries-changed',
-        () => {
-          // 本地动作在 mutate 结束后已重读快照，忽略同一写入的广播。
-          if (busy.value) return;
-          requestSync('reminders');
-        },
-      ],
+      ['entries-changed', () => requestSync('reminders')],
       [
         'reminders-changed',
-        () => {
-          if (busy.value) return;
-          requestSync('reminders');
+        (id: unknown) => {
+          if (!isLocalMutation(id)) requestSync('reminders');
         },
       ],
     ] as const;
@@ -176,13 +159,9 @@ async function refreshPermission() {
   }
 }
 
-/** 启动、获焦与重新显示共用的一次性同步：订阅、快照与权限并发读取。 */
-async function refreshAll() {
-  await Promise.allSettled([
-    subscribe(),
-    refreshSnapshot(),
-    permissionBusy.value ? Promise.resolve() : refreshPermission(),
-  ]);
+async function syncSnapshot() {
+  await subscribe();
+  if (isAppActive()) await refreshSnapshot();
 }
 
 function startTimer() {
@@ -214,17 +193,18 @@ async function changePermission(action: () => Promise<unknown>) {
   }
 }
 
-async function mutate(action: () => Promise<boolean>) {
+async function mutate(action: (mutationId: string) => Promise<boolean>) {
   if (busy.value) return false;
   busy.value = true;
   actionError.value = '';
   try {
-    return await action();
+    return await action(createMutationId());
   } catch (cause) {
     actionError.value = String(cause);
     return false;
   } finally {
-    await refreshSnapshot();
+    if (isAppActive()) await refreshSnapshot();
+    else requestSync('reminders');
     busy.value = false;
   }
 }
@@ -241,7 +221,7 @@ function pause(duration: PauseDuration) {
   } else {
     until.setTime(until.getTime() + duration * 60_000);
   }
-  return mutate(() => pauseReminders(until.toISOString()));
+  return mutate((id) => pauseReminders(until.toISOString(), id));
 }
 
 export function useReminders() {
@@ -252,7 +232,10 @@ export function useReminders() {
       if (active) startTimer();
       else stopTimer();
     });
-    stopTask = registerSyncTask('reminders', refreshAll);
+    stopTask = registerSyncTask('reminders', syncSnapshot);
+    stopPermission = registerSyncTask('permission', () => {
+      if (!permissionBusy.value) return refreshPermission();
+    });
   });
   onBeforeUnmount(() => {
     if (--users !== 0) return;
@@ -263,6 +246,8 @@ export function useReminders() {
     stopTimer();
     stopTask?.();
     stopTask = undefined;
+    stopPermission?.();
+    stopPermission = undefined;
   });
   return {
     snapshot,
@@ -280,13 +265,13 @@ export function useReminders() {
     requestPermission: () => changePermission(requestReminderPermission),
     openNotificationSettings: () => changePermission(openReminderSettings),
     complete: (entry: Entry, occurrence: Occurrence) =>
-      mutate(() => completeReminder(target(entry, occurrence))),
+      mutate((id) => completeReminder(target(entry, occurrence), id)),
     revoke: (entry: Entry, occurrence: Occurrence) =>
-      mutate(() => revokeReminder(target(entry, occurrence))),
+      mutate((id) => revokeReminder(target(entry, occurrence), id)),
     snooze: (entry: Entry, occurrence: Occurrence, minutes: SnoozeMinutes) =>
-      mutate(() => snoozeReminder(target(entry, occurrence), minutes)),
+      mutate((id) => snoozeReminder(target(entry, occurrence), minutes, id)),
     retry: (entry: Entry, occurrence: Occurrence) =>
-      mutate(() => retryReminder(target(entry, occurrence))),
+      mutate((id) => retryReminder(target(entry, occurrence), id)),
     pause,
     resume: () => mutate(resumeReminders),
   };

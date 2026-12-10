@@ -1,6 +1,13 @@
 import { computed, onMounted, onBeforeUnmount, ref, watch } from 'vue';
 import { getSettings, saveSettings, type AppSettings } from '../api/settings';
-import { registerSyncTask, requestSync, subscribeNativeEvent } from '../utils/appActivity';
+import {
+  createMutationId,
+  isAppActive,
+  isLocalMutation,
+  registerSyncTask,
+  requestSync,
+  subscribeNativeEvent,
+} from '../utils/appActivity';
 
 const settings = ref<AppSettings>({
   launchAtLogin: false,
@@ -45,12 +52,10 @@ async function refresh() {
 }
 
 function ensureChangeListener() {
-  if (stopChange) return Promise.resolve();
   if (listening) return listening;
-  const subscription = subscribeNativeEvent('settings-changed', () => {
-    // persist 成功后自行刷新，忽略同一写入触发的广播。
-    if (busy.value) return;
-    requestSync('settings');
+  if (stopChange) return Promise.resolve();
+  const subscription = subscribeNativeEvent('settings-changed', (id) => {
+    if (!isLocalMutation(id)) requestSync('settings');
   });
   stopChange = subscription.stop;
   listening = subscription.ready
@@ -70,7 +75,7 @@ function ensureChangeListener() {
 
 async function retry() {
   await ensureChangeListener();
-  await refresh();
+  if (isAppActive()) await refresh();
 }
 
 async function persist(patch: Partial<AppSettings>) {
@@ -78,8 +83,9 @@ async function persist(patch: Partial<AppSettings>) {
   busy.value = true;
   const next = { ...settings.value, ...patch };
   try {
-    await saveSettings(next, patch.trayDisplay);
-    await refresh();
+    await saveSettings(next, patch.trayDisplay, createMutationId());
+    if (isAppActive()) await refresh();
+    else requestSync('settings');
   } finally {
     busy.value = false;
   }
