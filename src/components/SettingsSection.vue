@@ -339,7 +339,13 @@ function confirmImport() {
           <p>{{ t('settings.backup.groups', { ...counts.groups }) }}</p>
         </div>
         <div class="backup-actions">
-          <button class="btn" type="submit">{{ t('settings.backup.confirm') }}</button>
+          <button
+            class="btn"
+            :class="strategy === 'replace' ? 'btn--danger' : 'btn--primary'"
+            type="submit"
+          >
+            {{ t('settings.backup.confirm') }}
+          </button>
           <button class="btn" type="button" @click="preview = undefined">
             {{ t('common.cancel') }}
           </button>
@@ -347,7 +353,12 @@ function confirmImport() {
       </form>
       <p v-if="backupBusy" role="status">{{ t('common.loading') }}</p>
       <p v-if="backupMessage" class="backup-result" role="status">{{ backupMessage }}</p>
-      <p v-for="warning in backupWarnings" :key="warning" class="backup-result" role="alert">
+      <p
+        v-for="warning in backupWarnings"
+        :key="warning"
+        class="backup-result backup-warning"
+        role="alert"
+      >
         {{ t('settings.backup.warning', { detail: warning }) }}
       </p>
       <p v-if="backupError" class="error-notice backup-result" role="alert">{{ backupError }}</p>
@@ -411,6 +422,7 @@ function confirmImport() {
 
 <style scoped>
 .settings {
+  max-width: var(--ts-content-width);
   display: grid;
   gap: 22px;
 }
@@ -439,7 +451,7 @@ legend {
   display: grid;
   gap: 6px;
   flex: 1;
-  min-width: 170px;
+  min-width: min(170px, 100%);
 }
 .settings-row strong {
   font-size: 13px;
@@ -464,7 +476,17 @@ legend {
   display: grid;
   gap: 8px;
   margin-top: 14px;
+  padding: 12px;
+  border: 1px solid var(--ts-line);
+  border-radius: 8px;
+  background: var(--ts-bg);
   font-size: 13px;
+}
+.backup-preview p {
+  margin: 0;
+}
+.backup-warning {
+  color: var(--ts-amber);
 }
 .backup-preview small {
   color: var(--ts-text-2);

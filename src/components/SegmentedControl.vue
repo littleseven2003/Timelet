@@ -57,6 +57,18 @@ defineEmits<{ (e: 'update:modelValue', value: string): void }>();
 .seg__item--active {
   background-color: var(--ts-surface);
   font-weight: 500;
-  box-shadow: 0 1px 3px rgba(23, 35, 45, 0.14);
+  box-shadow: 0 1px 3px var(--ts-shadow);
+}
+@media (max-width: 480px) {
+  .seg {
+    flex-wrap: wrap;
+  }
+  .seg__item {
+    flex: 1 1 auto;
+    gap: 4px;
+    padding-inline: 6px;
+    font-size: 12px;
+    white-space: normal;
+  }
 }
 </style>
