@@ -536,15 +536,18 @@ onBeforeUnmount(() => {
       <div class="titlebar-drag titlebar-drag--sidebar" aria-hidden="true" data-tauri-drag-region />
       <div class="titlebar-drag" aria-hidden="true" data-tauri-drag-region />
     </template>
-    <aside class="sidebar">
-      <div class="brand">
+    <aside class="sidebar" :data-tauri-drag-region="overlayTitlebar ? true : null">
+      <div class="brand" :data-tauri-drag-region="overlayTitlebar ? true : null">
         <img :src="appIcon" alt="" />
         <div>
           <strong>{{ t('app.name') }}</strong
           ><small>TIMELET</small>
         </div>
       </div>
-      <nav :aria-label="t('config.navigation')">
+      <nav
+        :data-tauri-drag-region="overlayTitlebar ? true : null"
+        :aria-label="t('config.navigation')"
+      >
         <button
           v-for="key in ['now', 'countdown', 'elapsed', 'reminder'] as const"
           :key="key"
@@ -561,7 +564,11 @@ onBeforeUnmount(() => {
           ><small>{{ counts[key] }}</small>
         </button>
       </nav>
-      <nav class="nav-low" :aria-label="t('config.otherNavigation')">
+      <nav
+        class="nav-low"
+        :data-tauri-drag-region="overlayTitlebar ? true : null"
+        :aria-label="t('config.otherNavigation')"
+      >
         <button
           v-for="key in ['completed', 'archive', 'settings', 'about'] as const"
           :key="key"
@@ -618,6 +625,40 @@ onBeforeUnmount(() => {
           ×
         </button>
       </div>
+      <header
+        v-if="!editing"
+        class="page-header"
+        :data-tauri-drag-region="overlayTitlebar ? true : null"
+      >
+        <div :data-tauri-drag-region="overlayTitlebar ? true : null">
+          <span class="eyebrow" :data-tauri-drag-region="overlayTitlebar ? true : null">{{
+            today
+          }}</span>
+          <h1
+            ref="completedHeading"
+            :tabindex="nav === 'completed' ? -1 : undefined"
+            :data-tauri-drag-region="overlayTitlebar ? true : null"
+          >
+            {{ t(`config.nav.${nav}`) }}
+          </h1>
+        </div>
+        <div v-if="isList" class="header-actions">
+          <ReminderPause
+            v-if="nav === 'now' || nav === 'reminder'"
+            :now="now"
+            :has-reminders="active.some((entry) => !!entry.notification)"
+          />
+          <button
+            class="btn btn--primary"
+            data-create
+            type="button"
+            :disabled="busy || !loaded || !!error"
+            @click="beginEdit()"
+          >
+            <InterfaceSymbol name="plus" />{{ t('config.addEntry') }}
+          </button>
+        </div>
+      </header>
       <EntryEditor
         v-if="editing"
         :key="editing.id"
@@ -635,40 +676,16 @@ onBeforeUnmount(() => {
         @cancel="cancelEdit"
       />
       <template v-else-if="isList">
-        <header class="page-header">
-          <div>
-            <span class="eyebrow">{{ today }}</span>
-            <h1>{{ t(`config.nav.${nav}`) }}</h1>
-          </div>
-          <div class="header-actions">
-            <ReminderPause
-              v-if="nav === 'now' || nav === 'reminder'"
-              :now="now"
-              :has-reminders="active.some((entry) => !!entry.notification)"
-            />
-            <button
-              class="btn btn--primary"
-              data-create
-              type="button"
-              :disabled="busy || !loaded || !!error"
-              @click="beginEdit()"
-            >
-              <InterfaceSymbol name="plus" />{{ t('config.addEntry') }}
-            </button>
-          </div>
-        </header>
-        <div class="list-toolbar">
+        <div v-if="!orderDraft" class="list-toolbar">
           <label class="search"
             ><InterfaceSymbol name="search" /><input
               v-model="search"
               :aria-label="t('config.searchPlaceholder')"
               :placeholder="t('config.searchPlaceholder')"
               type="search"
-              :disabled="!!orderDraft"
             />
           </label>
           <GroupManager
-            v-if="!orderDraft"
             :key="nav"
             :groups="entryGroups"
             :selected-id="selectedGroupId"
@@ -676,7 +693,7 @@ onBeforeUnmount(() => {
             @select="selectGroup"
           />
           <button
-            v-if="canOrder && !orderDraft"
+            v-if="canOrder"
             class="btn btn--quiet"
             type="button"
             :disabled="busy || !!error"
@@ -684,7 +701,7 @@ onBeforeUnmount(() => {
           >
             {{ t('config.reorder') }}</button
           ><button
-            v-if="canOrder && manual && !orderDraft"
+            v-if="canOrder && manual"
             class="btn btn--quiet"
             type="button"
             :disabled="busy || !!error"
@@ -692,12 +709,7 @@ onBeforeUnmount(() => {
           >
             {{ t('config.autoOrder') }}
           </button>
-          <div
-            v-if="!orderDraft"
-            class="view-switch"
-            role="group"
-            :aria-label="t('config.timeline.view')"
-          >
+          <div class="view-switch" role="group" :aria-label="t('config.timeline.view')">
             <button
               v-for="option in ['list', 'timeline'] as const"
               :key="option"
@@ -855,9 +867,6 @@ onBeforeUnmount(() => {
         </footer>
       </template>
       <template v-else-if="nav === 'completed'">
-        <header class="page-header">
-          <h1 ref="completedHeading" tabindex="-1">{{ t('config.nav.completed') }}</h1>
-        </header>
         <p v-if="!reminders && !reminderError" class="empty" role="status">
           {{ t('common.loading') }}
         </p>
@@ -887,12 +896,10 @@ onBeforeUnmount(() => {
           </li>
         </ul>
       </template>
-      <template v-else
-        ><header class="page-header">
-          <h1>{{ t(`config.nav.${nav}`) }}</h1>
-        </header>
-        <SettingsSection v-if="nav === 'settings'" /><AboutSection v-else
-      /></template>
+      <template v-else>
+        <SettingsSection v-if="nav === 'settings'" />
+        <AboutSection v-else />
+      </template>
     </main>
     <ConfirmDialog
       v-if="pendingDialog"
@@ -935,6 +942,9 @@ onBeforeUnmount(() => {
   align-items: center;
   margin: 0 6px 24px;
 }
+.workspace--overlay .brand > * {
+  pointer-events: none;
+}
 .brand img {
   width: 29px;
   height: 29px;
@@ -942,7 +952,7 @@ onBeforeUnmount(() => {
 .brand strong {
   font-size: 16px;
   letter-spacing: 0.15em;
-  font-weight: 550;
+  font-weight: 600;
 }
 .brand small {
   display: block;
@@ -987,7 +997,7 @@ nav {
   background: var(--ts-surface);
   color: var(--ts-blue);
 }
-.nav-item:hover {
+.nav-item:not(.active):hover {
   background: var(--ts-hover);
 }
 .main-content {
@@ -995,7 +1005,7 @@ nav {
   padding: 30px 34px 18px;
   overflow-y: auto;
   min-width: 0;
-  scrollbar-gutter: stable;
+  scrollbar-width: thin;
 }
 .page-header {
   display: flex;
@@ -1005,13 +1015,16 @@ nav {
   margin-bottom: 22px;
 }
 .page-header h1 {
-  font-size: 26px;
+  font-size: 24px;
+  line-height: 30px;
   font-weight: 500;
   letter-spacing: 0.04em;
   margin: 8px 0 0;
 }
 .eyebrow {
+  display: block;
   font-size: 11px;
+  line-height: 16px;
   color: var(--ts-text-2);
 }
 .page-header .btn {
@@ -1056,25 +1069,34 @@ nav {
     box-shadow 0.15s ease;
 }
 .view-switch__option:hover:not([aria-pressed='true']) {
-  color: var(--ts-text-1);
+  color: var(--ts-text);
 }
 .view-switch__option[aria-pressed='true'] {
-  color: var(--ts-text-1);
+  color: var(--ts-text);
   background: var(--ts-surface);
-  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.08);
+  box-shadow: 0 1px 2px var(--ts-shadow);
 }
 .search {
   display: flex;
   gap: 9px;
   align-items: center;
   flex: 1;
-  min-width: 150px;
+  min-width: 120px;
+  padding-inline: 9px;
+  border: 1px solid var(--ts-line);
+  border-radius: 999px;
+  background: var(--ts-bg);
   color: var(--ts-text-2);
 }
+.search:focus-within {
+  outline: 2px solid var(--ts-blue);
+  outline-offset: 2px;
+}
 .search input {
+  outline: none;
   border: 0;
   background: transparent;
-  padding: 9px 0;
+  padding: 7px 0;
   width: 100%;
   min-width: 0;
   color: var(--ts-text);
@@ -1196,16 +1218,31 @@ nav {
   .page-header {
     flex-wrap: wrap;
   }
+  .header-actions :deep(.pause-options) {
+    inset-inline: 0 auto;
+    width: max-content;
+    max-width: 185px;
+    white-space: normal;
+  }
 }
-@media (max-width: 390px) {
+@media (max-width: 480px) {
   .workspace {
-    grid-template-columns: 86px minmax(0, 1fr);
+    grid-template-columns: 94px minmax(0, 1fr);
+  }
+  .nav-item {
+    padding-inline: 4px;
+    overflow-wrap: anywhere;
   }
   .nav-item svg {
-    display: none;
+    width: 14px;
+    height: 14px;
+  }
+  .brand {
+    gap: 4px;
   }
   .brand img {
-    display: none;
+    width: 20px;
+    height: 20px;
   }
   .main-content {
     padding-inline: 12px;
@@ -1217,6 +1254,7 @@ nav {
 .titlebar-drag {
   position: relative;
   user-select: none;
+  border-bottom: 1px solid var(--ts-line);
 }
 .titlebar-drag--sidebar {
   background: var(--ts-rail);

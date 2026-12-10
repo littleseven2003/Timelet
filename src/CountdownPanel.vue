@@ -216,7 +216,7 @@ function closeReminder(id: string) {
 }
 .panel-header > div {
   display: flex;
-  gap: 10px;
+  gap: 3px 10px;
   align-items: baseline;
   flex-wrap: wrap;
 }
@@ -228,7 +228,7 @@ function closeReminder(id: string) {
 }
 .panel-header strong {
   font-size: 16px;
-  font-weight: 550;
+  font-weight: 600;
   letter-spacing: 0.1em;
 }
 .panel-header span {
@@ -242,20 +242,26 @@ function closeReminder(id: string) {
   background: var(--ts-surface);
   color: var(--ts-blue);
   border-radius: 7px;
-  min-width: 30px;
-  height: 30px;
+  width: 32px;
+  height: 32px;
   cursor: pointer;
+}
+.add-button:hover:not(:disabled) {
+  background: var(--ts-hover);
 }
 .panel-scroll {
   position: relative;
   flex: 1;
   overflow-y: auto;
-  padding: 0 14px 10px;
+  padding: 5px 14px 10px;
   scrollbar-width: thin;
   min-height: 0;
 }
 .panel-group {
   margin-top: 17px;
+}
+.panel-group:first-child {
+  margin-top: 0;
 }
 .panel-group h2 {
   font-size: 10px;
@@ -301,6 +307,9 @@ function closeReminder(id: string) {
 .panel-footer button span {
   flex: 1;
   text-align: left;
+}
+.panel-footer button:focus-visible {
+  outline-offset: -3px;
 }
 .panel-footer button:hover {
   background: var(--ts-hover);

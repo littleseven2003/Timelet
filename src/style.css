@@ -1,5 +1,7 @@
 /* 设计语言 tokens：docs/DESIGN.md 6.4 定稿值；界面一律引用变量 */
 :root {
+  color-scheme: light;
+  --ts-content-width: 540px;
   --ts-bg: #f5f8fa;
   --ts-surface: #ffffff;
   --ts-rail: #edf3f6;
@@ -26,6 +28,7 @@
 
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme='light']) {
+    color-scheme: dark;
     --ts-bg: #101820;
     --ts-surface: #17232c;
     --ts-rail: #121e27;
@@ -52,6 +55,7 @@
 }
 
 :root[data-theme='dark'] {
+  color-scheme: dark;
   --ts-bg: #101820;
   --ts-surface: #17232c;
   --ts-rail: #121e27;
@@ -76,37 +80,6 @@
   --ts-shadow: rgba(0, 0, 0, 0.2);
 }
 
-:root[data-theme='light'] {
-  --ts-bg: #f5f8fa;
-  --ts-surface: #ffffff;
-  --ts-rail: #edf3f6;
-  --ts-focus: #eaf4f8;
-  --ts-island: #d9edf2;
-  --ts-text: #17232d;
-  --ts-text-2: #546b79;
-  --ts-line: #d9e5eb;
-  --ts-brand: #2a9cdb;
-  --ts-blue: #216f95;
-  --ts-button: #2078a2;
-  --ts-on-button: #ffffff;
-  --ts-teal: #24766c;
-  --ts-amber: #925e1c;
-  --ts-coral: #b74650;
-  --ts-hover: #e4eff4;
-  --ts-air: #e2f0f7;
-  --ts-horizon: #edf6f7;
-  --ts-isle-far: #dcecf0;
-  --ts-isle-near: #cfe4e9;
-  --ts-current: #89b2c1;
-  --ts-shadow: rgba(21, 61, 84, 0.09);
-}
-
-/* 兼容别名：历史组件引用的旧变量名映射到定稿 tokens */
-:root {
-  --ts-primary: var(--ts-brand);
-  --ts-primary-text: var(--ts-blue);
-}
-
 /* 全局重置：窗口内页面不留默认边距，避免面板出现多余滚动条 */
 *,
 *::before,
@@ -127,26 +100,14 @@ body {
 
 html[data-window='config'] {
   background-color: var(--ts-surface);
-  -webkit-font-smoothing: auto;
 }
 
 @media (min-resolution: 2dppx) {
-  html[data-window='config'] {
+  html {
     -webkit-font-smoothing: antialiased;
   }
 }
 
-:root {
-  color-scheme: light;
-}
-:root[data-theme='dark'] {
-  color-scheme: dark;
-}
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme='light']) {
-    color-scheme: dark;
-  }
-}
 button,
 input,
 textarea,
@@ -210,7 +171,57 @@ summary {
 .btn--danger {
   background: var(--ts-coral);
   border-color: var(--ts-coral);
-  color: var(--ts-surface);
+  color: var(--ts-on-button);
+}
+.btn--danger:hover:not(:disabled) {
+  background: var(--ts-coral);
+  filter: brightness(0.97);
+}
+.menu-trigger {
+  display: inline-flex;
+  list-style: none;
+  font-size: 11px;
+  padding: 5px 8px;
+}
+.menu-trigger::-webkit-details-marker {
+  display: none;
+}
+.menu-trigger::after {
+  content: '';
+  width: 6px;
+  height: 6px;
+  margin: -3px 2px 0;
+  border: solid currentColor;
+  border-width: 0 1.5px 1.5px 0;
+  transform: rotate(45deg);
+}
+details[open] > .menu-trigger::after {
+  margin-top: 3px;
+  transform: rotate(225deg);
+}
+.menu-options .btn {
+  justify-content: flex-start;
+  border-color: transparent;
+  background: transparent;
+}
+.entry-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 6px;
+  margin-top: 6px;
+}
+.entry-actions button {
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ts-blue);
+  min-height: 32px;
+  padding: 6px 8px;
+  font-size: 12px;
+  cursor: pointer;
+}
+.entry-actions button:hover:not(:disabled) {
+  background: var(--ts-hover);
 }
 .text-input {
   border: 1px solid var(--ts-line);
@@ -221,6 +232,8 @@ summary {
   width: 100%;
   min-width: 0;
   font-size: 13px;
+}
+textarea.text-input {
   resize: vertical;
 }
 .text-input::placeholder {

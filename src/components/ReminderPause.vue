@@ -47,7 +47,7 @@ function change(duration: PauseDuration | 'resume') {
   >
     <summary
       ref="trigger"
-      class="btn"
+      class="btn menu-trigger"
       :aria-disabled="busy"
       :title="
         paused && until
@@ -63,7 +63,7 @@ function change(duration: PauseDuration | 'resume') {
     >
       {{ t(paused ? 'reminder.paused' : 'reminder.pause') }}
     </summary>
-    <div class="pause-options">
+    <div class="pause-options menu-options">
       <button v-if="paused" class="btn" type="button" :disabled="busy" @click="change('resume')">
         {{ t('reminder.resume') }}
       </button>
@@ -94,16 +94,9 @@ function change(duration: PauseDuration | 'resume') {
 .pause-menu {
   position: relative;
 }
-.pause-menu summary {
-  display: list-item;
-  list-style-position: inside;
-  font-size: 11px;
-  padding: 5px 8px;
-  line-height: 20px;
-}
 .pause-options {
   position: absolute;
-  z-index: 2;
+  z-index: 4;
   inset-inline-end: 0;
   top: calc(100% + 4px);
   display: grid;
@@ -113,5 +106,6 @@ function change(duration: PauseDuration | 'resume') {
   border-radius: 8px;
   background: var(--ts-surface);
   white-space: nowrap;
+  box-shadow: 0 8px 20px var(--ts-shadow);
 }
 </style>
