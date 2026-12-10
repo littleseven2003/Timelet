@@ -164,14 +164,16 @@ impl Scheduler {
                 let paused = is_paused(state, now);
                 // claim 会把记录标为 Submitting；待确认只统计 claim 之前的未知状态。
                 let snapshot_due = unresolved(state);
-                changed |= materialize(entries, state, now, crossing, tz, paused)?;
+                let (materialized, next_plan) =
+                    materialize(entries, state, now, crossing, tz, paused)?;
+                changed |= materialized;
                 let submissions = if paused {
                     Vec::new()
                 } else {
                     claim(entries, state, now, crossing)
                 };
                 changed |= !submissions.is_empty();
-                let wake_at = next_wake(entries, state, now, tz, paused);
+                let wake_at = next_wake(state, now, next_plan, paused);
                 Ok((
                     (
                         submissions,
@@ -353,28 +355,21 @@ fn obsolete_requests(state: &ReminderState, tracked: &HashSet<String>) -> Vec<St
 }
 
 // 下一次需要调度器醒来的时间：暂停结束、待发送/稍后重开的发生，或条目的下一计划节点。
-fn next_wake<Tz: TimeZone>(
-    entries: &[Entry],
+fn next_wake(
     state: &ReminderState,
     now: DateTime<Utc>,
-    tz: &Tz,
+    next_plan: Option<DateTime<Utc>>,
     paused: bool,
 ) -> Option<DateTime<Utc>> {
-    let mut next: Option<DateTime<Utc>> = None;
+    if paused {
+        return state.paused_until;
+    }
+    let mut next = next_plan;
     let mut consider = |when: DateTime<Utc>| {
         if when > now && next.is_none_or(|current| when < current) {
             next = Some(when);
         }
     };
-    if paused {
-        if let Some(until) = state.paused_until {
-            consider(until);
-        }
-        return next;
-    }
-    if let Some(until) = state.paused_until.filter(|until| *until > now) {
-        consider(until);
-    }
     for occurrence in &state.occurrences {
         if !visible(occurrence) {
             continue;
@@ -388,14 +383,6 @@ fn next_wake<Tz: TimeZone>(
             }
         }
     }
-    for entry in entries {
-        let Some(schedule) = calculate_schedule(entry, now, tz) else {
-            continue;
-        };
-        if let Some(next_time) = schedule.next {
-            consider(next_time.planned_at);
-        }
-    }
     next
 }
 
@@ -406,7 +393,7 @@ fn materialize<Tz: TimeZone>(
     previous_tick: Option<DateTime<Utc>>,
     tz: &Tz,
     paused: bool,
-) -> Result<bool, String> {
+) -> Result<(bool, Option<DateTime<Utc>>), String> {
     let mut latest_by_rule = HashMap::new();
     let mut planned = HashSet::new();
     for occurrence in &state.occurrences {
@@ -419,6 +406,7 @@ fn materialize<Tz: TimeZone>(
         planned.insert((key, occurrence.planned_at));
     }
     let mut new_occurrences = Vec::new();
+    let mut next_plan = None;
     for entry in entries {
         let Some(rule) = &entry.notification else {
             continue;
@@ -431,8 +419,16 @@ fn materialize<Tz: TimeZone>(
             // 暂停结束后只补算最新节点，不累积暂停期间的旧周期。
             continue;
         }
-        let Some(due) = calculate_schedule(entry, now, tz).and_then(|schedule| schedule.latest)
-        else {
+        let Some(schedule) = calculate_schedule(entry, now, tz) else {
+            continue;
+        };
+        if let Some(next) = schedule.next {
+            let deadline = next.planned_at;
+            if deadline > now && next_plan.is_none_or(|current| deadline < current) {
+                next_plan = Some(deadline);
+            }
+        }
+        let Some(due) = schedule.latest else {
             continue;
         };
         if entry.entry_type == "elapsed"
@@ -456,7 +452,7 @@ fn materialize<Tz: TimeZone>(
     }
     let changed = !new_occurrences.is_empty();
     state.occurrences.extend(new_occurrences);
-    Ok(changed)
+    Ok((changed, next_plan))
 }
 
 fn claim(
