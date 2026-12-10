@@ -38,9 +38,22 @@ pub fn run() {
             app.manage(backup::ImportPreview::default());
             tray::init(app.handle())?;
             #[cfg(target_os = "macos")]
-            reminder_commands::init(app.handle())?;
+            {
+                use tauri::Emitter;
+
+                reminder_commands::init(app.handle())?;
+                let handle = app.handle().clone();
+                notifications::observe_clock(move || {
+                    let _ = handle.emit(notifications::CLOCK_CHANGED, ());
+                });
+            }
             settings::apply_startup_visibility(app.handle());
             Ok(())
+        })
+        .on_window_event(|window, event| {
+            if window.label() == "config" && matches!(event, tauri::WindowEvent::Destroyed) {
+                window.state::<backup::ImportPreview>().clear();
+            }
         })
         .invoke_handler(tauri::generate_handler![
             storage::entry_list,
@@ -52,6 +65,7 @@ pub fn run() {
             storage::group_rename,
             storage::group_delete,
             reminder_commands::reminder_snapshot,
+            reminder_commands::reminder_history,
             reminder_commands::reminder_preview,
             reminder_commands::reminder_permission,
             reminder_commands::reminder_request_permission,
@@ -65,6 +79,7 @@ pub fn run() {
             backup::backup_export,
             backup::backup_open_folder,
             backup::backup_preview,
+            backup::backup_cancel_preview,
             backup::backup_import,
             settings::settings_get,
             settings::settings_set,

@@ -1,4 +1,7 @@
-use std::collections::HashSet;
+use std::{
+    collections::{hash_map::DefaultHasher, HashMap, HashSet},
+    hash::{Hash, Hasher},
+};
 
 use chrono::{
     DateTime, Datelike, Duration, LocalResult, Months, NaiveDate, NaiveDateTime, NaiveTime, Offset,
@@ -131,6 +134,15 @@ pub struct ReminderState {
     pub occurrences: Vec<Occurrence>,
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ReminderProjection {
+    reminder_state: ReminderState,
+    completed_entries: HashMap<String, String>,
+    completed_count: usize,
+    history_version: String,
+}
+
 impl ReminderState {
     pub fn validate(&self) -> Result<(), String> {
         let mut ids = HashSet::new();
@@ -142,6 +154,49 @@ impl ReminderState {
         }
         Ok(())
     }
+
+    pub(crate) fn into_projection(mut self) -> ReminderProjection {
+        let mut history_version = DefaultHasher::new();
+        let mut completed_entries = HashMap::new();
+        let mut completed_count = 0;
+        let mut pending_indices = HashMap::new();
+        let mut visible: Vec<Occurrence> = Vec::new();
+        for occurrence in self.occurrences {
+            if occurrence.status == OccurrenceStatus::Completed {
+                completed_count += 1;
+                occurrence.id.hash(&mut history_version);
+                completed_entries.insert(occurrence.entry_id, occurrence.revision);
+                continue;
+            }
+            match pending_indices.entry(occurrence.entry_id.clone()) {
+                std::collections::hash_map::Entry::Vacant(index) => {
+                    index.insert(visible.len());
+                    visible.push(occurrence);
+                }
+                std::collections::hash_map::Entry::Occupied(index) => {
+                    let current = &mut visible[*index.get()];
+                    if pending_order(&occurrence) < pending_order(current) {
+                        *current = occurrence;
+                    }
+                }
+            }
+        }
+        self.occurrences = visible;
+        ReminderProjection {
+            reminder_state: self,
+            completed_entries,
+            completed_count,
+            history_version: format!("{:016x}", history_version.finish()),
+        }
+    }
+}
+
+fn pending_order(occurrence: &Occurrence) -> (bool, i64) {
+    let needs_attention = matches!(
+        occurrence.delivery,
+        DeliveryStatus::Failed | DeliveryStatus::NeedsConfirmation
+    );
+    (!needs_attention, occurrence.effective_at.timestamp_millis())
 }
 
 fn occurrence_id(entry_id: &str, revision: &str, planned_at: DateTime<Utc>) -> String {
@@ -470,6 +525,39 @@ mod tests {
 
     fn instant(value: &str) -> DateTime<Utc> {
         DateTime::parse_from_rfc3339(value).unwrap().into()
+    }
+
+    #[test]
+    fn snapshot_projects_only_actionable_pending_records_and_completed_revisions() {
+        let due = instant("2026-10-19T09:00:00Z");
+        let occurrence = |offset| {
+            Occurrence::new(
+                "entry".into(),
+                "revision".into(),
+                due + Duration::hours(offset),
+            )
+            .unwrap()
+        };
+        let mut failed = occurrence(1);
+        failed.delivery = DeliveryStatus::Failed;
+        let mut completed = occurrence(2);
+        completed.status = OccurrenceStatus::Completed;
+        let mut older = occurrence(-1);
+        older.status = OccurrenceStatus::Completed;
+        let snapshot = ReminderState {
+            paused_until: None,
+            occurrences: vec![occurrence(0), failed.clone(), completed, older],
+        };
+        let mut updated = snapshot.clone();
+        updated.occurrences.pop();
+        let projection = snapshot.into_projection();
+        assert_eq!(projection.reminder_state.occurrences, vec![failed]);
+        assert_eq!(projection.completed_entries["entry"], "revision");
+        assert_eq!(projection.completed_count, 2);
+        assert_ne!(
+            projection.history_version,
+            updated.into_projection().history_version
+        );
     }
 
     #[test]

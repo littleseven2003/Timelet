@@ -5,8 +5,8 @@ use objc2::{
     define_class, msg_send, rc::Retained, runtime::ProtocolObject, AnyThread, DefinedClass,
 };
 use objc2_foundation::{
-    ns_string, NSArray, NSBundle, NSDictionary, NSError, NSObject, NSObjectProtocol, NSSet,
-    NSString,
+    ns_string, NSArray, NSBundle, NSDictionary, NSError, NSNotification, NSNotificationCenter,
+    NSObject, NSObjectProtocol, NSSet, NSString,
 };
 use objc2_user_notifications::*;
 use serde::Serialize;
@@ -15,6 +15,37 @@ const CATEGORY: &str = "timelet.reminder";
 const SUMMARY_CATEGORY: &str = "timelet.reminder-summary";
 const COMPLETE: &str = "timelet.complete";
 const SNOOZE: &str = "timelet.snooze";
+
+pub(crate) const CLOCK_CHANGED: &str = "system-time-changed";
+
+// Installed once on the app thread. Each center owns its observer for the process lifetime.
+pub(crate) fn observe_clock(handler: impl Fn() + Send + Sync + 'static) {
+    let callback = RcBlock::new(move |_: NonNull<NSNotification>| handler());
+    let foundation = NSNotificationCenter::defaultCenter();
+    // NSWorkspace posts wake events on its own notification center.
+    let workspace = unsafe {
+        let workspace: Retained<objc2::runtime::AnyObject> =
+            msg_send![objc2::class!(NSWorkspace), sharedWorkspace];
+        let center: Retained<NSNotificationCenter> = msg_send![&workspace, notificationCenter];
+        center
+    };
+    for (center, name) in [
+        (
+            &foundation,
+            ns_string!("NSSystemClockDidChangeNotification"),
+        ),
+        (
+            &foundation,
+            ns_string!("NSSystemTimeZoneDidChangeNotification"),
+        ),
+        (&workspace, ns_string!("NSWorkspaceDidWakeNotification")),
+    ] {
+        // The callback captures only a Send + Sync handler and may run on the posting thread.
+        unsafe {
+            center.addObserverForName_object_queue_usingBlock(Some(name), None, None, &callback);
+        }
+    }
+}
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -280,10 +311,15 @@ fn submit_content(
 }
 
 pub fn remove(occurrence_ids: &[String]) {
+    let mut seen = std::collections::HashSet::new();
     let ids: Vec<_> = occurrence_ids
         .iter()
+        .filter(|id| !id.is_empty() && seen.insert(id.as_str()))
         .map(|id| NSString::from_str(id))
         .collect();
+    if ids.is_empty() {
+        return;
+    }
     let ids = NSArray::from_retained_slice(&ids);
     let center = UNUserNotificationCenter::currentNotificationCenter();
     center.removePendingNotificationRequestsWithIdentifiers(&ids);

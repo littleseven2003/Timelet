@@ -356,24 +356,73 @@ export function sectionOf(entry: Entry, nowMs = Date.now(), timing?: EntryTiming
   return days <= 0 ? 'now' : days <= 7 ? 'soon' : 'later';
 }
 
-function compareWithin(
-  a: Entry,
-  b: Entry,
-  nowMs: number,
+/** 下一次可能改变分区/排序结构的时刻：次日零点或某个条目到达/过期边界。 */
+export function nextStructureBoundary(
+  entries: Entry[],
+  nowMs = Date.now(),
   timingFor?: TimingFor,
-  manualOrder = false,
 ): number {
-  const aTiming = timingFor?.(a);
-  const bTiming = timingFor?.(b);
-  const pending = Number(!!bTiming?.pending) - Number(!!aTiming?.pending);
-  if (!manualOrder && pending) return pending;
+  let next = addDays(startOfToday(nowMs), 1).getTime();
+  for (const entry of entries) {
+    if (entry.archived || entry.entryType === 'elapsed') continue;
+    const deadline = effectiveDeadline(entry, nowMs, timingFor?.(entry)).getTime();
+    if (!Number.isFinite(deadline)) continue;
+    const boundary = entry.time ? deadline + 1 : addDays(entryDeadline(entry), 1).getTime();
+    if (boundary > nowMs && boundary < next) next = boundary;
+  }
+  return next;
+}
+
+// 分组与排序键逐条预计算：同一轮渲染里 timing、分区和截止时间只求值一次。
+interface DecoratedEntry {
+  entry: Entry;
+  pending: boolean;
+  pinned: boolean;
+  manualIndex: number;
+  deadline: number;
+  section: EntrySection;
+  rank: number;
+  past: boolean;
+}
+
+function decorate(entry: Entry, nowMs: number, timing?: EntryTiming): DecoratedEntry {
+  const section = sectionOf(entry, nowMs, timing);
+  return {
+    entry,
+    pending: !!timing?.pending,
+    pinned: !!entry.pinned,
+    manualIndex: entry.sortIndex ?? Number.MAX_SAFE_INTEGER,
+    deadline: effectiveDeadline(entry, nowMs, timing).getTime(),
+    section,
+    rank: SECTION_ORDER.indexOf(section),
+    past: section === 'past',
+  };
+}
+
+function compareDecorated(a: DecoratedEntry, b: DecoratedEntry, manualOrder = false): number {
+  if (!manualOrder) {
+    const pending = Number(b.pending) - Number(a.pending);
+    if (pending) return pending;
+  }
   if (a.pinned !== b.pinned) return a.pinned ? -1 : 1;
-  const manual =
-    (a.sortIndex ?? Number.MAX_SAFE_INTEGER) - (b.sortIndex ?? Number.MAX_SAFE_INTEGER);
+  if (!manualOrder) {
+    const section = a.rank - b.rank;
+    if (section) return section;
+  }
+  const manual = a.manualIndex - b.manualIndex;
   if (manual) return manual;
-  const diff =
-    effectiveDeadline(a, nowMs, aTiming).getTime() - effectiveDeadline(b, nowMs, bTiming).getTime();
-  return (sectionOf(a, nowMs, aTiming) === 'past' ? -diff : diff) || a.id.localeCompare(b.id);
+  const diff = a.deadline - b.deadline;
+  return (a.past ? -diff : diff) || a.entry.id.localeCompare(b.entry.id);
+}
+
+function groupsOf(decorated: DecoratedEntry[]): { key: EntrySection; items: Entry[] }[] {
+  const groups: { key: EntrySection; items: Entry[] }[] = [];
+  for (const item of decorated) {
+    const last = groups[groups.length - 1];
+    if (last?.key === item.section) last.items.push(item.entry);
+    else groups.push({ key: item.section, items: [item.entry] });
+  }
+  return groups;
 }
 
 export function groupedEntries(
@@ -381,12 +430,21 @@ export function groupedEntries(
   nowMs = Date.now(),
   timingFor?: TimingFor,
 ): { key: EntrySection; items: Entry[] }[] {
-  return SECTION_ORDER.map((key) => ({
-    key,
-    items: entries
-      .filter((entry) => sectionOf(entry, nowMs, timingFor?.(entry)) === key)
-      .sort((a, b) => compareWithin(a, b, nowMs, timingFor)),
-  })).filter((group) => group.items.length > 0);
+  const buckets = new Map<EntrySection, DecoratedEntry[]>();
+  for (const entry of entries) {
+    const item = decorate(entry, nowMs, timingFor?.(entry));
+    const bucket = buckets.get(item.section);
+    if (bucket) bucket.push(item);
+    else buckets.set(item.section, [item]);
+  }
+  const groups: { key: EntrySection; items: Entry[] }[] = [];
+  for (const key of SECTION_ORDER) {
+    const bucket = buckets.get(key);
+    if (!bucket?.length) continue;
+    bucket.sort((a, b) => compareDecorated(a, b));
+    groups.push({ key, items: bucket.map((item) => item.entry) });
+  }
+  return groups;
 }
 
 export type ConfigGroup = 'now' | 'week' | 'elapsed' | 'later' | 'past';
@@ -403,18 +461,10 @@ export function groupForConfig(
 
 export function sortEntries(entries: Entry[], nowMs = Date.now(), timingFor?: TimingFor): Entry[] {
   const manual = entries.some((entry) => entry.sortIndex != null);
-  return [...entries].sort((a, b) => {
-    const pending = Number(!!timingFor?.(b)?.pending) - Number(!!timingFor?.(a)?.pending);
-    if (!manual && pending) return pending;
-    if (a.pinned !== b.pinned) return a.pinned ? -1 : 1;
-    if (!manual) {
-      const section =
-        SECTION_ORDER.indexOf(sectionOf(a, nowMs, timingFor?.(a))) -
-        SECTION_ORDER.indexOf(sectionOf(b, nowMs, timingFor?.(b)));
-      if (section) return section;
-    }
-    return compareWithin(a, b, nowMs, timingFor, manual);
-  });
+  return entries
+    .map((entry) => decorate(entry, nowMs, timingFor?.(entry)))
+    .sort((a, b) => compareDecorated(a, b, manual))
+    .map((item) => item.entry);
 }
 
 function repeatCycleStart(entry: Entry, end: Date, created: Date): Date {
@@ -517,12 +567,13 @@ export function featuredEntry(
   nearIsleEntryId?: string | null,
   timingFor?: TimingFor,
 ): Entry | null {
-  return (
-    entries.find(
-      (entry) =>
-        entry.id === nearIsleEntryId && entry.archived !== true && !timingFor?.(entry)?.completed,
-    ) ?? null
-  );
+  if (!nearIsleEntryId) return null;
+  for (const entry of entries) {
+    if (entry.id === nearIsleEntryId && entry.archived !== true && !timingFor?.(entry)?.completed) {
+      return entry;
+    }
+  }
+  return null;
 }
 
 export function panelSelection(
@@ -533,18 +584,35 @@ export function panelSelection(
   limit = 6,
   timingFor?: TimingFor,
 ) {
-  const active = entries.filter((entry) => !entry.archived && !timingFor?.(entry)?.completed);
-  const featured = featuredEntry(active, nearIsleEntryId);
-  const visible = active.filter(
-    (entry) =>
-      entry.id === featured?.id ||
-      showExpired ||
-      !isExpiredCountdown(entry, nowMs, timingFor?.(entry)),
-  );
-  const rest = visible.filter((entry) => entry.id !== featured?.id);
+  const active: { entry: Entry; timing?: EntryTiming }[] = [];
+  for (const entry of entries) {
+    if (entry.archived) continue;
+    const timing = timingFor?.(entry);
+    if (timing?.completed) continue;
+    active.push({ entry, timing });
+  }
+  const featured = active.find(({ entry }) => entry.id === nearIsleEntryId)?.entry ?? null;
+  const featuredId = featured?.id;
   const cap = Math.max(5, Math.min(8, Number.isFinite(limit) ? Math.trunc(limit) : 6));
-  const selected = groupedEntries(rest, nowMs, timingFor)
-    .flatMap((group) => group.items)
-    .slice(0, cap - (featured ? 1 : 0));
-  return { featured, groups: groupedEntries(selected, nowMs, timingFor) };
+  const take = Math.max(0, cap - (featured ? 1 : 0));
+  const selected: DecoratedEntry[] = [];
+  for (const { entry, timing } of active) {
+    if (entry.id === featuredId) continue;
+    if (!showExpired && isExpiredCountdown(entry, nowMs, timing)) continue;
+    const item = decorate(entry, nowMs, timing);
+    // 分区始终是第一排序键；面板只保留前 K 个候选，避免整表排序。
+    let low = 0;
+    let high = selected.length;
+    while (low < high) {
+      const mid = (low + high) >> 1;
+      const other = selected[mid]!;
+      if (item.rank < other.rank || (item.rank === other.rank && compareDecorated(item, other) < 0))
+        high = mid;
+      else low = mid + 1;
+    }
+    if (low >= take) continue;
+    selected.splice(low, 0, item);
+    if (selected.length > take) selected.pop();
+  }
+  return { featured, groups: groupsOf(selected) };
 }

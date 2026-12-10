@@ -3,11 +3,21 @@ use serde::Serialize;
 use tauri::{AppHandle, Emitter, State};
 
 use crate::{
-    reminders::{calculate_schedule, ReminderSchedule, ReminderState},
+    reminders::{
+        calculate_schedule, Occurrence, OccurrenceStatus, ReminderProjection, ReminderSchedule,
+    },
     storage::{Entry, EntryStore},
 };
 
 const CHANGED: &str = "reminders-changed";
+
+async fn run_blocking<T: Send + 'static>(
+    task: impl FnOnce() -> Result<T, String> + Send + 'static,
+) -> Result<T, String> {
+    tauri::async_runtime::spawn_blocking(task)
+        .await
+        .map_err(|error| error.to_string())?
+}
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -19,7 +29,8 @@ pub(crate) struct EntrySchedule {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct ReminderSnapshot {
-    reminder_state: ReminderState,
+    #[serde(flatten)]
+    projection: ReminderProjection,
     schedules: Vec<EntrySchedule>,
 }
 
@@ -31,9 +42,8 @@ pub(crate) struct PermissionStatus {
     notification_center_enabled: bool,
 }
 
-#[tauri::command]
-pub(crate) fn reminder_snapshot(state: State<'_, EntryStore>) -> Result<ReminderSnapshot, String> {
-    let snapshot = state.list()?;
+fn build_reminder_snapshot(store: &EntryStore) -> Result<ReminderSnapshot, String> {
+    let snapshot = store.list()?;
     let now = Utc::now();
     let schedules = snapshot
         .entries
@@ -46,9 +56,30 @@ pub(crate) fn reminder_snapshot(state: State<'_, EntryStore>) -> Result<Reminder
         })
         .collect();
     Ok(ReminderSnapshot {
-        reminder_state: snapshot.reminder_state,
+        projection: snapshot.reminder_state.into_projection(),
         schedules,
     })
+}
+
+#[tauri::command]
+pub(crate) async fn reminder_snapshot(
+    state: State<'_, EntryStore>,
+) -> Result<ReminderSnapshot, String> {
+    let store = state.inner().clone();
+    run_blocking(move || build_reminder_snapshot(&store)).await
+}
+
+#[tauri::command]
+pub(crate) async fn reminder_history(
+    state: State<'_, EntryStore>,
+) -> Result<Vec<Occurrence>, String> {
+    let store = state.inner().clone();
+    run_blocking(move || {
+        let mut history = store.0.read()?.reminder_state.occurrences;
+        history.retain(|occurrence| occurrence.status == OccurrenceStatus::Completed);
+        Ok(history)
+    })
+    .await
 }
 
 #[tauri::command]
@@ -131,77 +162,119 @@ pub(crate) fn reminder_open_settings(app: AppHandle) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub(crate) fn reminder_complete(
+pub(crate) async fn reminder_complete(
     app: AppHandle,
+    mutation_id: Option<String>,
     state: State<'_, EntryStore>,
     entry_id: String,
     occurrence_id: String,
     expected_updated_at: String,
 ) -> Result<bool, String> {
-    let changed = state.complete(&entry_id, &occurrence_id, &expected_updated_at)?;
-    Ok(publish(&app, changed, Some(occurrence_id)))
+    let store = state.inner().clone();
+    run_blocking(move || {
+        let changed = store.complete(&entry_id, &occurrence_id, &expected_updated_at)?;
+        Ok(publish(
+            &app,
+            changed,
+            Some(occurrence_id),
+            mutation_id.as_deref(),
+        ))
+    })
+    .await
 }
 
 #[tauri::command]
-pub(crate) fn reminder_revoke(
+pub(crate) async fn reminder_revoke(
     app: AppHandle,
+    mutation_id: Option<String>,
     state: State<'_, EntryStore>,
     entry_id: String,
     occurrence_id: String,
     expected_updated_at: String,
 ) -> Result<bool, String> {
-    let changed = state.revoke(&entry_id, &occurrence_id, &expected_updated_at)?;
-    Ok(publish(&app, changed, None))
+    let store = state.inner().clone();
+    run_blocking(move || {
+        let changed = store.revoke(&entry_id, &occurrence_id, &expected_updated_at)?;
+        Ok(publish(&app, changed, None, mutation_id.as_deref()))
+    })
+    .await
 }
 
 #[tauri::command]
-pub(crate) fn reminder_snooze(
+pub(crate) async fn reminder_snooze(
     app: AppHandle,
+    mutation_id: Option<String>,
     state: State<'_, EntryStore>,
     entry_id: String,
     occurrence_id: String,
     expected_updated_at: String,
     minutes: Option<u32>,
 ) -> Result<bool, String> {
-    let until = snooze_until(Utc::now(), minutes)?;
-    let changed = state.snooze(&entry_id, &occurrence_id, until, &expected_updated_at)?;
-    Ok(publish(&app, changed, Some(occurrence_id)))
+    let store = state.inner().clone();
+    run_blocking(move || {
+        let until = snooze_until(Utc::now(), minutes)?;
+        let changed = store.snooze(&entry_id, &occurrence_id, until, &expected_updated_at)?;
+        Ok(publish(
+            &app,
+            changed,
+            Some(occurrence_id),
+            mutation_id.as_deref(),
+        ))
+    })
+    .await
 }
 
 #[tauri::command]
-pub(crate) fn reminder_pause(
+pub(crate) async fn reminder_pause(
     app: AppHandle,
+    mutation_id: Option<String>,
     state: State<'_, EntryStore>,
     until: DateTime<Utc>,
 ) -> Result<bool, String> {
-    if until <= Utc::now() {
-        return Err("暂停截止时间必须在未来".into());
-    }
-    Ok(publish(&app, state.pause(until)?, None))
+    let store = state.inner().clone();
+    run_blocking(move || {
+        if until <= Utc::now() {
+            return Err("暂停截止时间必须在未来".into());
+        }
+        Ok(publish(
+            &app,
+            store.pause(until)?,
+            None,
+            mutation_id.as_deref(),
+        ))
+    })
+    .await
 }
 
 #[tauri::command]
-pub(crate) fn reminder_resume(
+pub(crate) async fn reminder_resume(
     app: AppHandle,
+    mutation_id: Option<String>,
     state: State<'_, EntryStore>,
 ) -> Result<bool, String> {
-    Ok(publish(&app, state.resume()?, None))
+    let store = state.inner().clone();
+    run_blocking(move || Ok(publish(&app, store.resume()?, None, mutation_id.as_deref()))).await
 }
 
 #[tauri::command]
-pub(crate) fn reminder_retry(
+pub(crate) async fn reminder_retry(
     app: AppHandle,
+    mutation_id: Option<String>,
     state: State<'_, EntryStore>,
     entry_id: String,
     occurrence_id: String,
     expected_updated_at: String,
 ) -> Result<bool, String> {
-    let changed = state.retry(&entry_id, &occurrence_id, &expected_updated_at)?;
-    #[cfg(target_os = "macos")]
-    if !changed {
-        native::wake(&app);
-    }
-    Ok(publish(&app, changed, None))
+    let store = state.inner().clone();
+    run_blocking(move || {
+        let changed = store.retry(&entry_id, &occurrence_id, &expected_updated_at)?;
+        #[cfg(target_os = "macos")]
+        if !changed {
+            native::wake(&app);
+        }
+        Ok(publish(&app, changed, None, mutation_id.as_deref()))
+    })
+    .await
 }
 
 fn snooze_until(now: DateTime<Utc>, minutes: Option<u32>) -> Result<DateTime<Utc>, String> {
@@ -213,7 +286,12 @@ fn snooze_until(now: DateTime<Utc>, minutes: Option<u32>) -> Result<DateTime<Utc
         .ok_or_else(|| "稍后时间超出可用范围".into())
 }
 
-fn publish(app: &AppHandle, changed: bool, withdraw: Option<String>) -> bool {
+fn publish(
+    app: &AppHandle,
+    changed: bool,
+    withdraw: Option<String>,
+    mutation_id: Option<&str>,
+) -> bool {
     if changed {
         #[cfg(target_os = "macos")]
         {
@@ -226,7 +304,7 @@ fn publish(app: &AppHandle, changed: bool, withdraw: Option<String>) -> bool {
         }
         #[cfg(not(target_os = "macos"))]
         let _ = withdraw;
-        let _ = app.emit(CHANGED, ());
+        let _ = app.emit(CHANGED, mutation_id);
     }
     changed
 }
@@ -259,7 +337,7 @@ mod native {
             mpsc::{sync_channel, SyncSender},
             Arc,
         },
-        time::{Duration, Instant},
+        time::Duration,
     };
 
     use tauri::{Listener, Manager};
@@ -267,7 +345,7 @@ mod native {
     use super::*;
     use crate::{
         notifications::{self, NotificationAction, NotificationResponse, ReminderNotification},
-        reminders::{DeliveryStatus, OccurrenceStatus},
+        reminders::DeliveryStatus,
         scheduler::{
             NotificationAdapter, Scheduler, SubmitResult, SystemNotifications, SystemRequest,
         },
@@ -275,12 +353,15 @@ mod native {
         tray,
     };
 
-    const INTERVAL: Duration = Duration::from_secs(5);
+    // 最长等待时间用于在系统时钟或时区变化后重新计算；正常情况由下一截止时间唤醒。
+    const CLOCK_CHECK: Duration = Duration::from_secs(300);
+    const ERROR_RETRY: Duration = Duration::from_secs(30);
     const RECEIPT_TIMEOUT: Duration = Duration::from_secs(1);
 
     struct Wake {
         tx: SyncSender<()>,
         stopped: Arc<AtomicBool>,
+        clock_changed: Arc<AtomicBool>,
     }
 
     struct MacNotifications;
@@ -378,12 +459,20 @@ mod native {
 
         let (tx, rx) = sync_channel(1);
         let stopped = Arc::new(AtomicBool::new(false));
+        let clock_changed = Arc::new(AtomicBool::new(false));
         app.manage(Wake {
             tx,
             stopped: stopped.clone(),
+            clock_changed: clock_changed.clone(),
         });
         let handle = app.clone();
         app.listen("entries-changed", move |_| wake(&handle));
+        let handle = app.clone();
+        app.listen(notifications::CLOCK_CHANGED, move |_| {
+            let state = handle.state::<Wake>();
+            state.clock_changed.store(true, Ordering::Release);
+            let _ = state.tx.try_send(());
+        });
         let handle = app.clone();
         std::thread::Builder::new()
             .name("timelet-reminder-scheduler".into())
@@ -392,22 +481,46 @@ mod native {
                 let adapter = MacNotifications;
                 let mut last_error = None;
                 while !stopped.load(Ordering::Acquire) {
-                    let started = Instant::now();
-                    let store = handle.state::<EntryStore>();
-                    match scheduler.tick(&store, &adapter, Utc::now(), &Local) {
-                        Ok(changed) => {
-                            last_error = None;
-                            if changed {
-                                let _ = handle.emit(CHANGED, ());
+                    let reset_clock = clock_changed.swap(false, Ordering::AcqRel);
+                    if reset_clock {
+                        scheduler.clock_changed();
+                    }
+                    let wait = {
+                        let store = handle.state::<EntryStore>();
+                        match scheduler.tick(&store, &adapter, Utc::now(), &Local) {
+                            Ok(outcome) => {
+                                last_error = None;
+                                if outcome.changed || reset_clock {
+                                    let _ = handle.emit(CHANGED, ());
+                                }
+                                outcome.wake_at.map(|wake_at| {
+                                    (wake_at - Utc::now())
+                                        .to_std()
+                                        .unwrap_or(Duration::from_millis(10))
+                                        .min(CLOCK_CHECK)
+                                })
+                            }
+                            Err(error) => {
+                                scheduler.invalidate_receipts();
+                                if last_error.as_ref() != Some(&error) {
+                                    eprintln!("提醒调度暂未完成：{error}");
+                                    last_error = Some(error);
+                                }
+                                Some(ERROR_RETRY)
                             }
                         }
-                        Err(error) if last_error.as_ref() != Some(&error) => {
-                            eprintln!("提醒调度暂未完成：{error}");
-                            last_error = Some(error);
+                    };
+                    match wait {
+                        Some(wait) => {
+                            let _ = rx.recv_timeout(wait.max(Duration::from_millis(1)));
                         }
-                        Err(_) => {}
+                        None => {
+                            // 没有待处理截止时间时完全等待显式唤醒事件，不再空转读取数据。
+                            if rx.recv().is_err() {
+                                break;
+                            }
+                        }
                     }
-                    let _ = rx.recv_timeout(INTERVAL.saturating_sub(started.elapsed()));
                 }
             })?;
         Ok(())
@@ -460,7 +573,7 @@ mod native {
                     return Ok(());
                 }
                 if !opens_window {
-                    publish(app, true, Some(response.request_id));
+                    publish(app, true, Some(response.request_id), None);
                     return Ok(());
                 }
                 Some(response.entry_id)

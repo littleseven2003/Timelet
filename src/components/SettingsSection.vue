@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { disable, enable, isEnabled } from '@tauri-apps/plugin-autostart';
 import { useSettings } from '../composables/useSettings';
@@ -7,7 +7,13 @@ import { useEntries } from '../composables/useEntries';
 import { selectableTrayEntries, specificTrayDisplay } from '../utils/trayDisplay';
 import { useReminders } from '../composables/useReminders';
 import type { AppSettings, ThemeMode } from '../api/settings';
-import { exportBackup, importBackup, openBackupFolder, previewBackup } from '../api/backup';
+import {
+  cancelBackupPreview,
+  exportBackup,
+  importBackup,
+  openBackupFolder,
+  previewBackup,
+} from '../api/backup';
 import { importCounts, readBackup, type ImportPreview, type ImportStrategy } from '../utils/backup';
 import SegmentedControl from './SegmentedControl.vue';
 import ToggleSwitch from './ToggleSwitch.vue';
@@ -127,6 +133,18 @@ const backupMessage = ref('');
 const backupError = ref('');
 const backupWarnings = ref<string[]>([]);
 const counts = computed(() => preview.value && importCounts(preview.value, strategy.value));
+let disposed = false;
+
+async function discardPreview() {
+  const token = preview.value?.token;
+  preview.value = undefined;
+  if (token) await cancelBackupPreview(token);
+}
+
+onBeforeUnmount(() => {
+  disposed = true;
+  void discardPreview().catch(console.error);
+});
 
 async function backupAction(action: () => Promise<void>) {
   if (backupBusy.value) return;
@@ -149,12 +167,18 @@ function chooseBackup(event: Event) {
   input.value = '';
   if (!file) return;
   void backupAction(async () => {
-    preview.value = undefined;
+    await discardPreview();
     strategy.value = 'merge';
     const json = await readBackup(file).catch(() => {
       throw new Error(t('settings.backup.fileError'));
     });
-    preview.value = await previewBackup(json);
+    if (disposed) return;
+    const pending = await previewBackup(json);
+    if (disposed) {
+      await cancelBackupPreview(pending.token);
+      return;
+    }
+    preview.value = pending;
     fileName.value = file.name;
   });
 }
@@ -346,7 +370,7 @@ function confirmImport() {
           >
             {{ t('settings.backup.confirm') }}
           </button>
-          <button class="btn" type="button" @click="preview = undefined">
+          <button class="btn" type="button" @click="backupAction(discardPreview)">
             {{ t('common.cancel') }}
           </button>
         </div>

@@ -1,5 +1,4 @@
 import { computed, onMounted, onBeforeUnmount, ref } from 'vue';
-import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import type { Entry, EntryGroup } from '../types/entry';
 import {
   createEntryGroup,
@@ -11,6 +10,14 @@ import {
   saveEntry,
   setNearIsleEntry,
 } from '../api/entries';
+import {
+  createMutationId,
+  isAppActive,
+  isLocalMutation,
+  registerSyncTask,
+  requestSync,
+  subscribeNativeEvent,
+} from '../utils/appActivity';
 
 const entries = ref<Entry[]>([]);
 const entryGroups = ref<EntryGroup[]>([]);
@@ -24,7 +31,8 @@ const busy = ref(false);
 let request = 0;
 let users = 0;
 let listening: Promise<void> | undefined;
-let unlisten: UnlistenFn | undefined;
+let stopChange: (() => void) | undefined;
+let stopTask: (() => void) | undefined;
 
 async function reload() {
   const version = ++request;
@@ -44,18 +52,20 @@ async function reload() {
   }
 }
 
-async function ensureChangeListener() {
-  if (unlisten) return;
+function ensureChangeListener() {
   if (listening) return listening;
-  listening = listen('entries-changed', () => {
-    void reload();
-  })
-    .then((stop) => {
+  if (stopChange) return Promise.resolve();
+  const subscription = subscribeNativeEvent('entries-changed', (id) => {
+    if (!isLocalMutation(id)) requestSync('entries');
+  });
+  stopChange = subscription.stop;
+  listening = subscription.ready
+    .then(() => {
       syncError.value = '';
-      if (users) unlisten = stop;
-      else stop();
     })
     .catch((cause) => {
+      stopChange?.();
+      stopChange = undefined;
       syncError.value = String(cause);
     })
     .finally(() => {
@@ -66,35 +76,31 @@ async function ensureChangeListener() {
 
 async function retry() {
   await ensureChangeListener();
-  await reload();
+  if (isAppActive()) await reload();
 }
-async function mutate(action: () => Promise<void>) {
+async function mutate(action: (mutationId: string) => Promise<void>) {
   if (busy.value) throw new Error('操作正在保存，请稍候');
   busy.value = true;
   try {
-    await action();
-    await reload();
-  } catch (cause) {
-    await reload();
-    throw cause;
+    await action(createMutationId());
   } finally {
+    if (isAppActive()) await reload();
+    else requestSync('entries');
     busy.value = false;
   }
 }
 
 export function useEntries() {
   onMounted(() => {
-    if (users++ === 0) {
-      void retry();
-      window.addEventListener('focus', retry);
-    }
+    if (users++ !== 0) return;
+    stopTask = registerSyncTask('entries', retry);
   });
   onBeforeUnmount(() => {
-    if (--users === 0) {
-      unlisten?.();
-      unlisten = undefined;
-      window.removeEventListener('focus', retry);
-    }
+    if (--users !== 0) return;
+    stopChange?.();
+    stopChange = undefined;
+    stopTask?.();
+    stopTask = undefined;
   });
   const upsert = (
     entry: Entry,
@@ -105,11 +111,12 @@ export function useEntries() {
     const updatedAt = new Date(
       Math.max(Date.now(), Number.isFinite(previous) ? previous + 1 : 0),
     ).toISOString();
-    return mutate(() => saveEntry({ ...entry, updatedAt }, expectedUpdatedAt, nearIsle));
+    return mutate((id) => saveEntry({ ...entry, updatedAt }, expectedUpdatedAt, nearIsle, id));
   };
-  const remove = (id: string) => mutate(() => deleteEntry(id));
-  const setNearIsle = (id?: string) => mutate(() => setNearIsleEntry(id));
-  const reorder = (ids: string[], reset = false) => mutate(() => reorderEntries(ids, reset));
+  const remove = (id: string) => mutate((mutationId) => deleteEntry(id, mutationId));
+  const setNearIsle = (id?: string) => mutate((mutationId) => setNearIsleEntry(id, mutationId));
+  const reorder = (ids: string[], reset = false) =>
+    mutate((mutationId) => reorderEntries(ids, reset, mutationId));
   const setArchive = async (id: string, archived: boolean) => {
     const target = entries.value.find((entry) => entry.id === id);
     if (target) await upsert({ ...target, archived, updatedAt: new Date().toISOString() });
@@ -135,11 +142,11 @@ export function useEntries() {
   return {
     entries,
     entryGroups,
-    createGroup: (name: string) => mutate(() => createEntryGroup(name)),
+    createGroup: (name: string) => mutate((mutationId) => createEntryGroup(name, mutationId)),
     renameGroup: (id: string, name: string, expectedName: string) =>
-      mutate(() => renameEntryGroup(id, name, expectedName)),
+      mutate((mutationId) => renameEntryGroup(id, name, expectedName, mutationId)),
     deleteGroup: (id: string, expectedName: string) =>
-      mutate(() => deleteEntryGroup(id, expectedName)),
+      mutate((mutationId) => deleteEntryGroup(id, expectedName, mutationId)),
     nearIsleEntryId,
     loaded,
     loading,

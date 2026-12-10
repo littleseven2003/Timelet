@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 use serde::Serialize;
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::{AppHandle, Manager, Position, Size, WebviewWindow, WindowEvent};
+use tauri::{AppHandle, Emitter, Manager, Position, Size, WebviewWindow, WindowEvent};
 
 // 面板逻辑尺寸（物理像素 = 逻辑像素 × 缩放比），与前端面板视图保持一致
 const PANEL_LOGICAL_WIDTH: f64 = 320.0;
@@ -265,7 +265,7 @@ fn toggle_panel(app: &AppHandle, icon_pos: Position, icon_size: Size) {
     let state = app.state::<PanelBlurState>();
 
     if panel.is_visible().unwrap_or(false) {
-        hide_panel(&panel, &state);
+        hide_panel(app, &panel, &state);
     } else {
         let recently_hidden = state
             .0
@@ -279,6 +279,7 @@ fn toggle_panel(app: &AppHandle, icon_pos: Position, icon_size: Size) {
         if position_panel(&panel, icon_pos, icon_size).is_ok() {
             let _ = panel.show();
             let _ = panel.set_focus();
+            let _ = app.emit("panel-visibility", true);
         }
     }
 }
@@ -293,14 +294,17 @@ fn watch_panel_blur(app: &AppHandle) {
     panel.on_window_event(move |event| {
         if let WindowEvent::Focused(false) = event {
             let state = handle.state::<PanelBlurState>();
-            hide_panel(&blur_panel, &state);
+            hide_panel(&handle, &blur_panel, &state);
         }
     });
 }
 
-fn hide_panel(panel: &WebviewWindow, state: &PanelBlurState) {
+fn hide_panel(app: &AppHandle, panel: &WebviewWindow, state: &PanelBlurState) {
     *state.0.lock().unwrap() = Some(Instant::now());
-    let _ = panel.hide();
+    if panel.hide().is_ok() {
+        // 隐藏的 WebView 不跑秒级时钟与提醒轮询；重新显示时前端只追赶一次。
+        let _ = app.emit("panel-visibility", false);
+    }
 }
 
 // 双平台定位：macOS 面板出现在菜单栏图标正下方，Windows 出现在任务栏图标上方

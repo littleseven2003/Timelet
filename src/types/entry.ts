@@ -57,6 +57,9 @@ export interface ReminderSchedule {
 
 export interface ReminderSnapshot {
   reminderState: ReminderState;
+  completedEntries: Record<string, string>;
+  completedCount: number;
+  historyVersion: string;
   schedules: { entryId: string; schedule: ReminderSchedule }[];
 }
 

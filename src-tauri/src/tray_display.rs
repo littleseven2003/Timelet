@@ -1,7 +1,13 @@
-use std::sync::mpsc::{self, RecvTimeoutError, SyncSender};
-use std::time::Duration;
+use std::{
+    sync::{
+        atomic::{AtomicU8, Ordering},
+        mpsc::{self, RecvTimeoutError, SyncSender},
+        Arc,
+    },
+    time::Duration,
+};
 
-use chrono::{DateTime, Local, NaiveDate, TimeZone, Utc};
+use chrono::{DateTime, Local, LocalResult, NaiveDate, TimeZone, Utc};
 use tauri::{AppHandle, Listener, Manager};
 
 use crate::reminders::entry_deadline;
@@ -9,18 +15,37 @@ use crate::settings::{self, TrayDisplay};
 use crate::storage::Entry;
 
 pub(crate) const TRAY_ID: &str = "main-tray";
-const TICK: Duration = Duration::from_secs(1);
-const RETRY: Duration = Duration::from_secs(30);
+const ENTRIES_CHANGED: u8 = 1;
+const SETTINGS_CHANGED: u8 = 2;
 
-struct Refresh(SyncSender<()>);
+struct Refresh {
+    wake: SyncSender<()>,
+    changes: Arc<AtomicU8>,
+}
 
 pub(crate) fn start(app: &AppHandle) -> tauri::Result<()> {
     let (sender, receiver) = mpsc::sync_channel(1);
-    app.manage(Refresh(sender));
-    for event in ["entries-changed", "settings-changed"] {
+    let changes = Arc::new(AtomicU8::new(SETTINGS_CHANGED));
+    app.manage(Refresh {
+        wake: sender,
+        changes: changes.clone(),
+    });
+    for (event, mask) in [
+        ("entries-changed", ENTRIES_CHANGED),
+        ("settings-changed", SETTINGS_CHANGED),
+    ] {
         let handle = app.clone();
         app.listen(event, move |_| {
-            let _ = handle.state::<Refresh>().0.try_send(());
+            let refresh = handle.state::<Refresh>();
+            refresh.changes.fetch_or(mask, Ordering::Release);
+            let _ = refresh.wake.try_send(());
+        });
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let handle = app.clone();
+        app.listen(crate::notifications::CLOCK_CHANGED, move |_| {
+            let _ = handle.state::<Refresh>().wake.try_send(());
         });
     }
 
@@ -31,49 +56,74 @@ pub(crate) fn start(app: &AppHandle) -> tauri::Result<()> {
             let Some(tray) = app.tray_by_id(TRAY_ID) else {
                 return;
             };
+            let mut mode = TrayDisplay::Icon;
+            let mut entry: Option<Entry> = None;
             let mut applied = None;
-            loop {
-                let entry = match settings::tray_snapshot(&app) {
-                    Ok((settings, entries)) => select_entry(&settings.tray_display, entries),
-                    Err(error) => {
-                        eprintln!("读取菜单栏设置或条目失败：{error}");
-                        None
-                    }
-                };
+            // 读取失败时保留图标状态，并在下一次显式事件时重试，避免定时空转读盘。
+            let mut degraded = false;
 
-                loop {
-                    let summary = entry
-                        .as_ref()
-                        .and_then(|entry| summarize(entry, Utc::now(), &Local));
-                    let display = platform_display(std::env::consts::OS, summary.as_deref());
-                    if applied.as_ref() != Some(&display) {
-                        let result = match &display {
-                            // 当前 macOS 实现收到 None 时会保留旧标题，清空需传空字符串。
-                            PlatformDisplay::Title(title) => tray.set_title(Some(title)),
-                            PlatformDisplay::Tooltip(summary) => {
-                                let base = super::tray::default_tooltip(&app);
-                                let tooltip = match summary {
-                                    Some(summary) => format!("{base} · {summary}"),
-                                    None => base,
-                                };
-                                tray.set_tooltip(Some(tooltip))
-                            }
-                            PlatformDisplay::Icon => Ok(()),
-                        };
-                        if let Err(error) = result {
-                            eprintln!("刷新菜单栏显示失败：{error}");
-                        } else {
-                            applied = Some(display);
+            loop {
+                let dirty = changes.swap(0, Ordering::AcqRel);
+                if dirty & SETTINGS_CHANGED != 0
+                    || (dirty & ENTRIES_CHANGED != 0
+                        && (!matches!(mode, TrayDisplay::Icon) || degraded))
+                {
+                    match settings::tray_snapshot(&app) {
+                        Ok((settings, entries)) => {
+                            mode = settings.tray_display;
+                            entry = select_entry(&mode, entries);
+                            degraded = false;
+                        }
+                        Err(error) => {
+                            eprintln!("读取菜单栏设置或条目失败：{error}");
+                            mode = TrayDisplay::Icon;
+                            entry = None;
+                            degraded = true;
                         }
                     }
+                }
 
-                    let wait = if entry.is_some() { TICK } else { RETRY };
-                    match receiver.recv_timeout(wait) {
-                        Ok(()) => break,
-                        Err(RecvTimeoutError::Timeout) if entry.is_none() => break,
-                        Err(RecvTimeoutError::Timeout) => {}
-                        Err(RecvTimeoutError::Disconnected) => return,
+                let now = Utc::now();
+                let summary = entry
+                    .as_ref()
+                    .and_then(|entry| summarize(entry, now, &Local));
+                let display = platform_display(std::env::consts::OS, summary.as_deref());
+                if applied.as_ref() != Some(&display) {
+                    let result = match &display {
+                        // 当前 macOS 实现收到 None 时会保留旧标题，清空需传空字符串。
+                        PlatformDisplay::Title(title) => tray.set_title(Some(title)),
+                        PlatformDisplay::Tooltip(summary) => {
+                            let base = super::tray::default_tooltip(&app);
+                            let tooltip = match summary {
+                                Some(summary) => format!("{base} · {summary}"),
+                                None => base,
+                            };
+                            tray.set_tooltip(Some(tooltip))
+                        }
+                        PlatformDisplay::Icon => Ok(()),
+                    };
+                    if let Err(error) = result {
+                        eprintln!("刷新菜单栏显示失败：{error}");
+                    } else {
+                        applied = Some(display);
                     }
+                }
+
+                // 纯图标模式完全等待事件；选中条目只在分钟或本地午夜边界刷新。
+                let wait = entry
+                    .as_ref()
+                    .map(|entry| refresh_delay(entry, now, &Local))
+                    .or(degraded.then_some(Duration::from_secs(30)));
+                if let Some(wait) = wait {
+                    match receiver.recv_timeout(wait) {
+                        Err(RecvTimeoutError::Disconnected) => return,
+                        Err(RecvTimeoutError::Timeout) if degraded => {
+                            changes.fetch_or(SETTINGS_CHANGED, Ordering::Release);
+                        }
+                        _ => {}
+                    }
+                } else if receiver.recv().is_err() {
+                    return;
                 }
             }
         })?;
@@ -92,6 +142,55 @@ fn select_entry(display: &TrayDisplay, entries: Vec<Entry>) -> Option<Entry> {
             updated(a).cmp(&updated(b)).then_with(|| b.id.cmp(&a.id))
         }),
     }
+}
+
+// 带时刻的显示精确到分钟；纯日期只在本地午夜换日。
+fn refresh_delay<Tz: TimeZone>(entry: &Entry, now: DateTime<Utc>, tz: &Tz) -> Duration {
+    if entry.time.is_some() {
+        let Some(deadline) = entry_deadline(entry, now, tz) else {
+            return Duration::from_secs(60);
+        };
+        let delta = (deadline - now).num_milliseconds();
+        let magnitude = delta.unsigned_abs();
+        let unit = timed_unit(magnitude).0;
+        let wait = match delta.cmp(&0) {
+            std::cmp::Ordering::Equal => 1,
+            std::cmp::Ordering::Greater if magnitude < unit => magnitude,
+            std::cmp::Ordering::Greater => magnitude % unit + 1,
+            std::cmp::Ordering::Less => unit - magnitude % unit,
+        };
+        Duration::from_millis(wait)
+    } else {
+        next_local_midnight(now, tz)
+            .and_then(|midnight| (midnight - now).to_std().ok())
+            .unwrap_or(Duration::from_secs(60))
+            .max(Duration::from_secs(1))
+    }
+}
+
+fn timed_unit(magnitude: u64) -> (u64, &'static str) {
+    match magnitude {
+        86_400_000.. => (86_400_000, "d"),
+        3_600_000.. => (3_600_000, "h"),
+        _ => (60_000, "m"),
+    }
+}
+
+fn next_local_midnight<Tz: TimeZone>(now: DateTime<Utc>, tz: &Tz) -> Option<DateTime<Utc>> {
+    let date = now.with_timezone(tz).date_naive().succ_opt()?;
+    let local = date.and_hms_opt(0, 0, 0)?;
+    let resolved = match tz.from_local_datetime(&local) {
+        LocalResult::Single(value) => value,
+        // 回拨歧义取较早的 UTC 一次，与提醒计划的本地时刻规则一致。
+        LocalResult::Ambiguous(value, _) => value,
+        // 极少数午夜跳变的地区顺延到第一个有效本地时刻。
+        LocalResult::None => match tz.from_local_datetime(&(local + chrono::Duration::hours(1))) {
+            LocalResult::Single(value) => value,
+            LocalResult::Ambiguous(value, _) => value,
+            LocalResult::None => return None,
+        },
+    };
+    Some(resolved.with_timezone(&Utc))
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -115,17 +214,13 @@ fn summarize<Tz: TimeZone>(entry: &Entry, now: DateTime<Utc>, tz: &Tz) -> Option
     let (delta, amount, unit) = if entry.time.is_some() {
         let deadline = entry_deadline(entry, now, tz)?;
         let millis = (deadline - now).num_milliseconds();
-        let magnitude = millis.abs();
-        let (amount, unit) = match magnitude {
-            86_400_000.. => (magnitude / 86_400_000, "d"),
-            3_600_000.. => (magnitude / 3_600_000, "h"),
-            _ => (magnitude / 60_000, "m"),
-        };
-        (millis, amount, unit)
+        let magnitude = millis.unsigned_abs();
+        let (unit_size, unit) = timed_unit(magnitude);
+        (millis, magnitude / unit_size, unit)
     } else {
         let date = NaiveDate::parse_from_str(&entry.date, "%Y-%m-%d").ok()?;
         let days = (date - now.with_timezone(tz).date_naive()).num_days();
-        (days, days.abs(), "d")
+        (days, days.unsigned_abs(), "d")
     };
     let sign = match (elapsed, delta.signum()) {
         (true, -1) => "↑",
@@ -239,6 +334,31 @@ mod tests {
         assert_eq!(summarize(&target, after, &Utc).as_deref(), Some("−<1m"));
         target.repeat = Some("weekly".into());
         assert_eq!(summarize(&target, after, &Utc).as_deref(), Some("↓6d"));
+    }
+
+    #[test]
+    fn refresh_waits_for_next_minute_or_local_midnight() {
+        let tz = FixedOffset::east_opt(8 * 3600).unwrap();
+        let mut timed = entry("a", "old");
+        timed.time = Some("09:00".into());
+        assert_eq!(
+            refresh_delay(&timed, at("2026-12-09T08:59:20.500Z"), &tz),
+            Duration::from_millis(39_500)
+        );
+        assert_eq!(
+            refresh_delay(&timed, at("2026-12-09T00:59:00Z"), &tz),
+            Duration::from_millis(1)
+        );
+
+        let date_only = entry("b", "old");
+        assert_eq!(
+            refresh_delay(&date_only, at("2026-12-08T15:59:59Z"), &tz),
+            Duration::from_secs(1)
+        );
+        assert_eq!(
+            refresh_delay(&date_only, at("2026-12-08T16:00:00Z"), &tz),
+            Duration::from_secs(24 * 3600)
+        );
     }
 
     #[test]

@@ -12,13 +12,14 @@ edition = "2021"
 # to make the lib name unique and wouldn't conflict with the bin name.
 # This seems to be only an issue on Windows, see https://github.com/rust-lang/cargo/issues/8519
 name = "timelet_lib"
-crate-type = ["staticlib", "cdylib", "rlib"]
+crate-type = ["rlib"]
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
-tauri = { version = "2", features = ["macos-private-api", "tray-icon"] }
+# Tauri CLI synchronizes its managed macOS feature here from the macOS config.
+tauri = { version = "2", default-features = false, features = ["macos-private-api", "wry", "compression", "tray-icon"] }
 tauri-plugin-autostart = "2"
 tauri-plugin-opener = "2"
 serde = { version = "1", features = ["derive"] }
@@ -30,6 +31,12 @@ tauri-plugin-single-instance = "2"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"
-objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSBundle", "NSObject", "NSString", "NSArray", "NSDictionary", "NSSet", "NSError"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSBundle", "NSObject", "NSString", "NSArray", "NSDictionary", "NSSet", "NSError", "NSNotification", "NSOperation", "block2"] }
 objc2-user-notifications = { version = "0.3", default-features = false, features = ["std", "block2", "UNUserNotificationCenter", "UNNotificationSettings", "UNNotificationAction", "UNNotificationCategory", "UNNotificationContent", "UNNotificationRequest", "UNNotificationResponse", "UNNotification", "UNNotificationTrigger"] }
 block2 = "0.6"
+
+[target.'cfg(target_os = "windows")'.dependencies]
+tauri = { version = "2", default-features = false, features = ["common-controls-v6"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+tauri = { version = "2", default-features = false, features = ["x11", "dbus"] }

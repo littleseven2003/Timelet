@@ -1,6 +1,13 @@
 import { computed, onMounted, onBeforeUnmount, ref, watch } from 'vue';
-import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import { getSettings, saveSettings, type AppSettings } from '../api/settings';
+import {
+  createMutationId,
+  isAppActive,
+  isLocalMutation,
+  registerSyncTask,
+  requestSync,
+  subscribeNativeEvent,
+} from '../utils/appActivity';
 
 const settings = ref<AppSettings>({
   launchAtLogin: false,
@@ -17,8 +24,9 @@ const error = computed(() => loadError.value || syncError.value);
 const busy = ref(false);
 let users = 0;
 let generation = 0;
-let unlisten: UnlistenFn | undefined;
 let listening: Promise<void> | undefined;
+let stopChange: (() => void) | undefined;
+let stopTask: (() => void) | undefined;
 
 watch(
   () => settings.value.theme,
@@ -42,50 +50,58 @@ async function refresh() {
     if (current === generation) loadError.value = String(cause);
   }
 }
-async function retry() {
-  if (!unlisten && !listening) {
-    listening = listen('settings-changed', () => {
-      void refresh();
+
+function ensureChangeListener() {
+  if (listening) return listening;
+  if (stopChange) return Promise.resolve();
+  const subscription = subscribeNativeEvent('settings-changed', (id) => {
+    if (!isLocalMutation(id)) requestSync('settings');
+  });
+  stopChange = subscription.stop;
+  listening = subscription.ready
+    .then(() => {
+      syncError.value = '';
     })
-      .then((stop) => {
-        syncError.value = '';
-        if (users) unlisten = stop;
-        else stop();
-      })
-      .catch((cause) => {
-        syncError.value = String(cause);
-      })
-      .finally(() => {
-        listening = undefined;
-      });
-  }
-  await listening;
-  await refresh();
+    .catch((cause) => {
+      stopChange?.();
+      stopChange = undefined;
+      syncError.value = String(cause);
+    })
+    .finally(() => {
+      listening = undefined;
+    });
+  return listening;
 }
+
+async function retry() {
+  await ensureChangeListener();
+  if (isAppActive()) await refresh();
+}
+
 async function persist(patch: Partial<AppSettings>) {
   if (busy.value || !loaded.value || error.value) throw new Error('请先成功读取设置后再保存');
   busy.value = true;
   const next = { ...settings.value, ...patch };
   try {
-    await saveSettings(next, patch.trayDisplay);
-    await refresh();
+    await saveSettings(next, patch.trayDisplay, createMutationId());
+    if (isAppActive()) await refresh();
+    else requestSync('settings');
   } finally {
     busy.value = false;
   }
 }
+
 export function useSettings() {
   onMounted(() => {
-    if (users++ === 0) {
-      void retry();
-      window.addEventListener('focus', retry);
-    }
+    if (users++ !== 0) return;
+    stopTask = registerSyncTask('settings', retry);
   });
   onBeforeUnmount(() => {
-    if (--users === 0) {
-      unlisten?.();
-      unlisten = undefined;
-      window.removeEventListener('focus', retry);
-    }
+    if (--users !== 0) return;
+    stopChange?.();
+    stopChange = undefined;
+    stopTask?.();
+    stopTask = undefined;
   });
   return { settings, loaded, error, busy, persist, retry };
 }

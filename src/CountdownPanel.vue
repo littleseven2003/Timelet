@@ -1,12 +1,13 @@
 <script setup lang="ts">
-import { computed, nextTick, ref } from 'vue';
+import { computed, nextTick, ref, watch } from 'vue';
 import { invoke } from '@tauri-apps/api/core';
 import { useI18n } from 'vue-i18n';
 import { useEntries } from './composables/useEntries';
 import { useSettings } from './composables/useSettings';
 import { useClock } from './composables/useClock';
+import { useStructureClock } from './composables/useStructureClock';
 import { useReminders } from './composables/useReminders';
-import { panelSelection } from './utils/entries';
+import { panelSelection, nextStructureBoundary } from './utils/entries';
 import type { Entry } from './types/entry';
 import FeaturedEntry from './components/FeaturedEntry.vue';
 import EntryRow from './components/EntryRow.vue';
@@ -25,6 +26,10 @@ const {
   timingFor,
 } = useReminders();
 const now = useClock();
+const { structureNow, refresh: refreshStructure } = useStructureClock(now, () =>
+  nextStructureBoundary(entries.value, now.value, timingFor),
+);
+watch(entries, refreshStructure, { flush: 'post' });
 const expanded = ref<string | null>(null);
 const actionError = ref('');
 const panel = ref<HTMLElement>();
@@ -33,15 +38,20 @@ const selection = computed(() =>
   panelSelection(
     entries.value,
     nearIsleEntryId.value,
-    now.value,
+    structureNow.value,
     settings.value.showExpired,
     settings.value.panelLimit,
     timingFor,
   ),
 );
 const empty = computed(() => !selection.value.featured && selection.value.groups.length === 0);
+const hasReminders = computed(() =>
+  entries.value.some(
+    (entry) => !entry.archived && !timingFor(entry)?.completed && !!entry.notification,
+  ),
+);
 const today = computed(() =>
-  new Date(now.value).toLocaleDateString(locale.value, {
+  new Date(structureNow.value).toLocaleDateString(locale.value, {
     month: 'long',
     day: 'numeric',
     weekday: 'short',
@@ -93,14 +103,7 @@ function closeReminder(id: string) {
         ><span>{{ today }}</span>
       </div>
       <div class="panel-header-actions">
-        <ReminderPause
-          :now="now"
-          :has-reminders="
-            entries.some(
-              (entry) => !entry.archived && !timingFor(entry)?.completed && !!entry.notification,
-            )
-          "
-        />
+        <ReminderPause :now="now" :has-reminders="hasReminders" />
         <button
           ref="addButton"
           class="add-button"
