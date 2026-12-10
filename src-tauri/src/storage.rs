@@ -1,13 +1,13 @@
-use crate::persistence::{DataFile, Document};
+use crate::persistence::{DataFile, Document, ParseError, Parsed};
 #[cfg(test)]
 use crate::reminders::Occurrence;
 use crate::reminders::{NotificationRule, OccurrenceStatus, ReminderState, RepeatKind};
 use crate::settings::Settings;
-use std::sync::Arc;
+use std::{collections::HashMap, sync::Arc};
 
 use chrono::{DateTime, SecondsFormat, Utc};
 use serde::{Deserialize, Serialize};
-use tauri::{AppHandle, Emitter, Manager, State};
+use tauri::{AppHandle, Emitter, Manager};
 
 // 数据文件结构版本，字段演进时递增并编写迁移逻辑
 const SCHEMA_VERSION: u32 = 4;
@@ -242,9 +242,9 @@ impl Document for Store {
                 return Err(format!("分组名称「{}」重复", group.name));
             }
         }
-        let mut ids = std::collections::HashSet::new();
+        let mut entries_by_id = HashMap::with_capacity(self.entries.len());
         for entry in &self.entries {
-            if entry.id.is_empty() || !ids.insert(&entry.id) {
+            if entry.id.is_empty() || entries_by_id.insert(entry.id.as_str(), entry).is_some() {
                 return Err("条目标识为空或重复".into());
             }
             let timing_valid = match entry.entry_type.as_str() {
@@ -284,20 +284,24 @@ impl Document for Store {
                 }
             }
         }
+        // 提醒发生记录按条目 ID 索引一次，避免每条记录都线性扫描全部条目。
+        let entries_by_id: HashMap<&str, &Entry> = self
+            .entries
+            .iter()
+            .map(|entry| (entry.id.as_str(), entry))
+            .collect();
         if self.near_isle_entry_id.as_ref().is_some_and(|id| {
-            !self
-                .entries
-                .iter()
-                .any(|entry| entry.id == *id && entry.archived != Some(true))
+            entries_by_id
+                .get(id.as_str())
+                .is_none_or(|entry| entry.archived == Some(true))
         }) {
             return Err("近屿条目不存在或已归档".into());
         }
         self.reminder_state.validate()?;
         for occurrence in &self.reminder_state.occurrences {
-            let entry = self
-                .entries
-                .iter()
-                .find(|entry| entry.id == occurrence.entry_id)
+            let entry = entries_by_id
+                .get(occurrence.entry_id.as_str())
+                .copied()
                 .ok_or_else(|| {
                     format!("提醒发生记录「{}」引用的条目不存在", occurrence.entry_id)
                 })?;
@@ -318,46 +322,68 @@ impl Document for Store {
         Ok(())
     }
 
-    fn migrate(bytes: &[u8]) -> Result<Option<(Self, &'static str)>, String> {
-        #[derive(Deserialize)]
-        struct VersionProbe {
-            schema_version: u32,
-        }
-        let probe: VersionProbe = serde_json::from_slice(bytes)
-            .map_err(|error| format!("内容无法识别，已停止写入：{error}"))?;
-        match probe.schema_version {
-            SCHEMA_VERSION => Ok(None),
-            V3_VERSION => {
-                // A version 3 document used a separate settings file.
+    fn parse(bytes: &[u8]) -> Result<Parsed<Self>, ParseError> {
+        // 当前版本结构完整时一次反序列化即可；只有解析失败才探测版本进入迁移。
+        match serde_json::from_slice::<Self>(bytes) {
+            Ok(mut store) => match store.schema_version {
+                SCHEMA_VERSION => Ok(Parsed::Current(store)),
+                V3_VERSION => {
+                    // 版本 3 使用独立的设置文件，内嵌设置（即使写成 null）不能被静默忽略。
+                    #[derive(Deserialize)]
+                    struct V3Probe {
+                        #[serde(default, deserialize_with = "field_present")]
+                        settings: bool,
+                    }
+                    let shape: V3Probe =
+                        serde_json::from_slice(bytes).map_err(ParseError::migration)?;
+                    if shape.settings {
+                        return Err(ParseError::migration("版本 3 不支持内嵌设置"));
+                    }
+                    store.schema_version = SCHEMA_VERSION;
+                    Ok(Parsed::Migrated(store, V3_BACKUP))
+                }
+                // 即使形状看似完整，版本 2 仍按历史结构严格校验，不扩大旧格式。
+                LEGACY_VERSION => migrate_v2(bytes),
+                version => Err(ParseError::migration(format!(
+                    "不支持的数据版本 {}，请使用兼容版本打开",
+                    version
+                ))),
+            },
+            Err(current_error) => {
                 #[derive(Deserialize)]
-                struct V3Probe {
-                    #[serde(default, deserialize_with = "field_present")]
-                    settings: bool,
+                struct VersionProbe {
+                    schema_version: u32,
                 }
-                fn field_present<'de, D: serde::Deserializer<'de>>(
-                    deserializer: D,
-                ) -> Result<bool, D::Error> {
-                    serde::de::IgnoredAny::deserialize(deserializer).map(|_| true)
+                let probe: VersionProbe = match serde_json::from_slice(bytes) {
+                    Ok(probe) => probe,
+                    // 无法读取版本说明不是可识别的旧文档，按当前版本内容损坏上报。
+                    Err(_) => return Err(ParseError::current(current_error)),
+                };
+                match probe.schema_version {
+                    SCHEMA_VERSION => Err(ParseError::current(current_error)),
+                    LEGACY_VERSION => migrate_v2(bytes),
+                    // 版本 3 的解析失败属于迁移失败；更高版本保持“不支持”的提示。
+                    V3_VERSION => Err(ParseError::migration(current_error)),
+                    version => Err(ParseError::migration(format!(
+                        "不支持的数据版本 {}，请使用兼容版本打开",
+                        version
+                    ))),
                 }
-                let shape: V3Probe =
-                    serde_json::from_slice(bytes).map_err(|error| error.to_string())?;
-                if shape.settings {
-                    return Err("版本 3 不支持内嵌设置".into());
-                }
-                let mut store: Self =
-                    serde_json::from_slice(bytes).map_err(|error| error.to_string())?;
-                store.schema_version = SCHEMA_VERSION;
-                Ok(Some((store, V3_BACKUP)))
             }
-            LEGACY_VERSION => {
-                let legacy: V2Store = serde_json::from_slice(bytes)
-                    .map_err(|error| format!("版本 2 内容无法识别，已停止写入：{error}"))?;
-                legacy.validate()?;
-                Ok(Some((legacy.into(), V2_BACKUP)))
-            }
-            version => Err(format!("不支持的数据版本 {}，请使用兼容版本打开", version)),
         }
     }
+}
+
+fn field_present<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<bool, D::Error> {
+    serde::de::IgnoredAny::deserialize(deserializer).map(|_| true)
+}
+
+fn migrate_v2(bytes: &[u8]) -> Result<Parsed<Store>, ParseError> {
+    let legacy: V2Store = serde_json::from_slice(bytes).map_err(|error| {
+        ParseError::migration(format!("版本 2 内容无法识别，已停止写入：{error}"))
+    })?;
+    legacy.validate().map_err(ParseError::migration)?;
+    Ok(Parsed::Migrated(legacy.into(), V2_BACKUP))
 }
 
 fn valid_date(date: &str) -> bool {
@@ -411,7 +437,7 @@ impl Store {
             return Err("归档条目不能设为近屿".into());
         }
         let id = entry.id.clone();
-        match self.entries.iter().position(|e| e.id == entry.id) {
+        let index = match self.entries.iter().position(|e| e.id == entry.id) {
             Some(index) => {
                 let existing = &self.entries[index];
                 if expected != Some(existing.updated_at.as_str()) {
@@ -441,17 +467,17 @@ impl Store {
                     entry.updated_at = Utc::now().to_rfc3339();
                 }
                 self.entries[index] = entry;
+                index
             }
             None if expected.is_some() => return Err("条目已被删除，未重新创建旧记录".into()),
-            None => self.entries.push(entry),
-        }
+            None => {
+                self.entries.push(entry);
+                self.entries.len() - 1
+            }
+        };
         self.cleanup_occurrences();
         if self.near_isle_entry_id.as_deref() == Some(id.as_str())
-            && self
-                .entries
-                .iter()
-                .find(|entry| entry.id == id)
-                .is_some_and(|entry| entry.archived == Some(true))
+            && self.entries[index].archived == Some(true)
         {
             self.near_isle_entry_id = None;
         }
@@ -490,9 +516,13 @@ impl Store {
 
     // 只有仍然有效、属于未归档条目且与当前规则修订及启用时间一致的发生记录可以保留。
     fn cleanup_occurrences(&mut self) {
-        let entries = &self.entries;
+        let entries_by_id: HashMap<&str, &Entry> = self
+            .entries
+            .iter()
+            .map(|entry| (entry.id.as_str(), entry))
+            .collect();
         self.reminder_state.occurrences.retain(|occurrence| {
-            match entries.iter().find(|entry| entry.id == occurrence.entry_id) {
+            match entries_by_id.get(occurrence.entry_id.as_str()) {
                 Some(entry) if entry.archived != Some(true) => {
                     entry.notification.as_ref().is_some_and(|rule| {
                         rule.revision == occurrence.revision
@@ -844,12 +874,22 @@ impl Store {
         }
     }
 
-    fn snapshot(&self) -> EntrySnapshot {
+    fn into_snapshot(self) -> EntrySnapshot {
         EntrySnapshot {
-            entries: self.entries.clone(),
-            groups: self.groups.clone(),
-            near_isle_entry_id: self.near_isle_entry_id.clone(),
-            reminder_state: self.reminder_state.clone(),
+            entries: self.entries,
+            groups: self.groups,
+            near_isle_entry_id: self.near_isle_entry_id,
+            reminder_state: self.reminder_state,
+        }
+    }
+
+    // 主列表只需要条目（含 updatedAt 乐观锁版本）、分组与近屿，不携带可能很长的提醒历史。
+    fn into_list_projection(self) -> EntryListSnapshot {
+        EntryListSnapshot {
+            schema_version: self.schema_version,
+            entries: self.entries,
+            groups: self.groups,
+            near_isle_entry_id: self.near_isle_entry_id,
         }
     }
 }
@@ -873,6 +913,17 @@ pub struct EntrySnapshot {
     pub(crate) reminder_state: ReminderState,
 }
 
+// entry_list 的轻量投影：保留数据版本和每个条目的 updatedAt（OCC 令牌），
+// 但不复制 reminderState，避免列表刷新随提醒历史增长而变慢。
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EntryListSnapshot {
+    pub(crate) schema_version: u32,
+    pub(crate) entries: Vec<Entry>,
+    pub(crate) groups: Vec<EntryGroup>,
+    pub(crate) near_isle_entry_id: Option<String>,
+}
+
 #[derive(Clone)]
 pub struct EntryStore(pub(crate) Arc<DataFile<Store>>);
 
@@ -890,7 +941,11 @@ impl EntryStore {
     }
 
     pub fn list(&self) -> Result<EntrySnapshot, String> {
-        self.0.read().map(|store| store.snapshot())
+        self.0.read().map(Store::into_snapshot)
+    }
+
+    pub fn list_entries(&self) -> Result<EntryListSnapshot, String> {
+        self.0.read().map(Store::into_list_projection)
     }
 }
 
@@ -1019,91 +1074,112 @@ pub fn init(app: &AppHandle) -> tauri::Result<()> {
     Ok(())
 }
 
+// The commands below run their reads and writes on the blocking pool; each
+// transaction still owns the file lock and re-validates its optimistic token.
 #[tauri::command]
-pub fn entry_list(state: State<'_, EntryStore>) -> Result<EntrySnapshot, String> {
-    state.list()
+pub async fn entry_list(app: AppHandle) -> Result<EntryListSnapshot, String> {
+    tauri::async_runtime::spawn_blocking(move || app.state::<EntryStore>().list_entries())
+        .await
+        .map_err(|error| error.to_string())?
 }
 
 #[tauri::command]
-pub fn entry_save(
+pub async fn entry_save(
     app: AppHandle,
-    state: State<'_, EntryStore>,
     entry: Entry,
     expected_updated_at: Option<String>,
     near_isle: Option<bool>,
 ) -> Result<(), String> {
-    if entry.name.trim().is_empty()
-        || !matches!(
-            entry.entry_type.as_str(),
-            "countdown" | "elapsed" | "reminder"
-        )
-    {
-        return Err("请填写名称并选择有效类型".into());
-    }
-    state
-        .0
-        .change(|store| store.upsert(entry, expected_updated_at.as_deref(), near_isle))?;
+    let handle = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        if entry.name.trim().is_empty()
+            || !matches!(
+                entry.entry_type.as_str(),
+                "countdown" | "elapsed" | "reminder"
+            )
+        {
+            return Err("请填写名称并选择有效类型".into());
+        }
+        handle
+            .state::<EntryStore>()
+            .0
+            .change(|store| store.upsert(entry, expected_updated_at.as_deref(), near_isle))
+    })
+    .await
+    .map_err(|error| error.to_string())??;
     notify_changed(&app);
     Ok(())
 }
 
 #[tauri::command]
-pub fn entry_delete(
-    app: AppHandle,
-    state: State<'_, EntryStore>,
-    id: String,
-) -> Result<(), String> {
-    state.0.change(|store| {
-        store.delete_entry(&id);
-        Ok(())
-    })?;
+pub async fn entry_delete(app: AppHandle, id: String) -> Result<(), String> {
+    let handle = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        handle.state::<EntryStore>().0.change(|store| {
+            store.delete_entry(&id);
+            Ok(())
+        })
+    })
+    .await
+    .map_err(|error| error.to_string())??;
     notify_changed(&app);
     Ok(())
 }
 
 #[tauri::command]
-pub fn entry_set_near_isle(
-    app: AppHandle,
-    state: State<'_, EntryStore>,
-    id: Option<String>,
-) -> Result<(), String> {
-    state.0.change(|store| store.set_near_isle(id))?;
+pub async fn entry_set_near_isle(app: AppHandle, id: Option<String>) -> Result<(), String> {
+    let handle = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        handle
+            .state::<EntryStore>()
+            .0
+            .change(|store| store.set_near_isle(id))
+    })
+    .await
+    .map_err(|error| error.to_string())??;
     notify_changed(&app);
     Ok(())
 }
 
 #[tauri::command]
-pub fn group_create(
-    app: AppHandle,
-    state: State<'_, EntryStore>,
-    name: String,
-) -> Result<(), String> {
-    state.group_create(&name)?;
+pub async fn group_create(app: AppHandle, name: String) -> Result<(), String> {
+    let handle = app.clone();
+    tauri::async_runtime::spawn_blocking(move || handle.state::<EntryStore>().group_create(&name))
+        .await
+        .map_err(|error| error.to_string())??;
     notify_changed(&app);
     Ok(())
 }
 
 #[tauri::command]
-pub fn group_rename(
+pub async fn group_rename(
     app: AppHandle,
-    state: State<'_, EntryStore>,
     id: String,
     name: String,
     expected_name: String,
 ) -> Result<(), String> {
-    state.group_rename(&id, &name, &expected_name)?;
+    let handle = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        handle
+            .state::<EntryStore>()
+            .group_rename(&id, &name, &expected_name)
+    })
+    .await
+    .map_err(|error| error.to_string())??;
     notify_changed(&app);
     Ok(())
 }
 
 #[tauri::command]
-pub fn group_delete(
-    app: AppHandle,
-    state: State<'_, EntryStore>,
-    id: String,
-    expected_name: String,
-) -> Result<(), String> {
-    state.group_delete(&id, &expected_name)?;
+pub async fn group_delete(app: AppHandle, id: String, expected_name: String) -> Result<(), String> {
+    let handle = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        handle
+            .state::<EntryStore>()
+            .group_delete(&id, &expected_name)
+    })
+    .await
+    .map_err(|error| error.to_string())??;
     notify_changed(&app);
     Ok(())
 }
@@ -1113,34 +1189,43 @@ fn notify_changed(app: &AppHandle) {
 }
 
 #[tauri::command]
-pub fn entry_reorder(
+pub async fn entry_reorder(
     app: AppHandle,
-    state: State<'_, EntryStore>,
     ids: Vec<String>,
     reset: Option<bool>,
 ) -> Result<(), String> {
-    state.0.change(|store| {
-        let active: std::collections::HashSet<_> = store
-            .entries
-            .iter()
-            .filter(|e| e.archived != Some(true))
-            .map(|e| &e.id)
-            .collect();
-        let requested: std::collections::HashSet<_> = ids.iter().collect();
-        if requested != active || ids.len() != active.len() {
-            return Err("条目已变化，请刷新完整列表后重新排序".into());
-        }
-        for (index, id) in ids.iter().enumerate() {
-            if let Some(entry) = store.entries.iter_mut().find(|e| e.id == *id) {
-                entry.sort_index = if reset.unwrap_or(false) {
-                    None
-                } else {
-                    Some(index as i64)
-                };
+    let handle = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        handle.state::<EntryStore>().0.change(|store| {
+            let active: std::collections::HashSet<_> = store
+                .entries
+                .iter()
+                .filter(|e| e.archived != Some(true))
+                .map(|e| e.id.as_str())
+                .collect();
+            let requested: std::collections::HashSet<_> = ids.iter().map(String::as_str).collect();
+            if requested != active || ids.len() != active.len() {
+                return Err("条目已变化，请刷新完整列表后重新排序".into());
             }
-        }
-        Ok(())
-    })?;
+            let order: HashMap<&str, usize> = ids
+                .iter()
+                .enumerate()
+                .map(|(index, id)| (id.as_str(), index))
+                .collect();
+            for entry in &mut store.entries {
+                if let Some(index) = order.get(entry.id.as_str()) {
+                    entry.sort_index = if reset.unwrap_or(false) {
+                        None
+                    } else {
+                        Some(*index as i64)
+                    };
+                }
+            }
+            Ok(())
+        })
+    })
+    .await
+    .map_err(|error| error.to_string())??;
     notify_changed(&app);
     Ok(())
 }
@@ -1637,12 +1722,59 @@ mod tests {
             reminder_entry(),
             occurrence("r", "rev-1", "2026-10-20T09:00:00Z"),
         );
-        let snapshot = serde_json::to_value(store.snapshot()).unwrap();
+        let snapshot = serde_json::to_value(store.into_snapshot()).unwrap();
         assert_eq!(snapshot["reminderState"]["occurrences"][0]["entryId"], "r");
         assert_eq!(
             snapshot["reminderState"]["occurrences"][0]["status"],
             "pending"
         );
+    }
+
+    #[test]
+    fn entry_list_projection_keeps_versions_without_reminder_history() {
+        let store = fixture_store(
+            reminder_entry(),
+            occurrence("r", "rev-1", "2026-10-20T09:00:00Z"),
+        );
+        let value = serde_json::to_value(store.into_list_projection()).unwrap();
+        assert_eq!(value["schemaVersion"], SCHEMA_VERSION);
+        assert!(value.get("reminderState").is_none());
+        assert_eq!(value["entries"][0]["id"], "r");
+        assert_eq!(value["entries"][0]["updatedAt"], "u1");
+        assert_eq!(value["groups"], serde_json::json!([]));
+    }
+
+    #[test]
+    fn current_documents_parse_directly_while_legacy_versions_still_supply_backups() {
+        let current = br#"{"schema_version":4,"reminderState":{"pausedUntil":null,"occurrences":[]},"entries":[]}"#;
+        match Store::parse(current) {
+            Ok(Parsed::Current(store)) => assert_eq!(store.schema_version, SCHEMA_VERSION),
+            _ => panic!("当前版本应直接解析"),
+        }
+
+        let v3 = br#"{"schema_version":3,"reminderState":{"occurrences":[]},"entries":[]}"#;
+        match Store::parse(v3) {
+            Ok(Parsed::Migrated(store, backup)) => {
+                assert_eq!(store.schema_version, SCHEMA_VERSION);
+                assert_eq!(backup, V3_BACKUP);
+            }
+            _ => panic!("版本 3 应进入迁移"),
+        }
+
+        match Store::parse(v2_document().as_bytes()) {
+            Ok(Parsed::Migrated(store, backup)) => {
+                assert_eq!(store.schema_version, SCHEMA_VERSION);
+                assert_eq!(backup, V2_BACKUP);
+            }
+            _ => panic!("版本 2 应进入迁移"),
+        }
+
+        let v3_with_settings =
+            br#"{"schema_version":3,"settings":{},"reminderState":{"occurrences":[]},"entries":[]}"#;
+        assert!(matches!(
+            Store::parse(v3_with_settings),
+            Err(ParseError::Migration(_))
+        ));
     }
 
     #[test]
@@ -2253,13 +2385,13 @@ mod tests {
         let store = fixture.file().read().unwrap();
         assert!(store.groups.is_empty());
         assert_eq!(store.entries[0].group_id, None);
-        let snapshot = serde_json::to_value(store.snapshot()).unwrap();
+        let mut edit = store.entries[0].clone();
+        let snapshot = serde_json::to_value(store.into_snapshot()).unwrap();
         assert_eq!(snapshot["groups"], serde_json::json!([]));
         assert!(snapshot["entries"][0].get("groupId").is_none());
         // 纯读取不改写当前版本的文件。
         assert_eq!(fs::read_to_string(fixture.path(ENTRIES_FILE)).unwrap(), raw);
 
-        let mut edit = store.entries[0].clone();
         edit.name = "更名".into();
         fixture
             .file()

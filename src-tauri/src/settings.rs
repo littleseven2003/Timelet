@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use std::sync::Mutex;
 
 use serde::{Deserialize, Serialize};
-use tauri::{AppHandle, Emitter, Manager, State};
+use tauri::{AppHandle, Emitter, Manager};
 
 const SETTINGS_FILE: &str = "settings.json";
 const WINDOW_STATE_FILE: &str = "window-state.json";
@@ -201,8 +201,10 @@ fn path(app: &AppHandle) -> tauri::Result<PathBuf> {
 }
 
 #[tauri::command]
-pub fn settings_get(app: AppHandle) -> Result<Settings, String> {
-    tray_snapshot(&app).map(|(settings, _)| settings)
+pub async fn settings_get(app: AppHandle) -> Result<Settings, String> {
+    tauri::async_runtime::spawn_blocking(move || tray_snapshot(&app).map(|(settings, _)| settings))
+        .await
+        .map_err(|error| error.to_string())?
 }
 
 pub fn apply_startup_visibility(app: &AppHandle) {
@@ -254,15 +256,21 @@ pub(crate) fn apply_icon_visibility(app: &AppHandle, hidden: bool) -> Result<(),
 }
 
 #[tauri::command]
-pub fn settings_set(
+pub async fn settings_set(
     app: AppHandle,
-    state: State<'_, SettingsStore>,
     settings: Settings,
     tray_display: Option<TrayDisplay>,
 ) -> Result<(), String> {
-    state.save(settings, tray_display, |hidden| {
-        apply_icon_visibility(&app, hidden)
-    })?;
+    let handle = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        handle
+            .state::<SettingsStore>()
+            .save(settings, tray_display, |hidden| {
+                apply_icon_visibility(&handle, hidden)
+            })
+    })
+    .await
+    .map_err(|error| error.to_string())??;
     // 数据已经保存，广播失败不能被误报为写入失败。
     let _ = app.emit("settings-changed", ());
     Ok(())

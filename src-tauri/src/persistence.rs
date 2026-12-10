@@ -7,13 +7,44 @@ use std::{
 
 use serde::{de::DeserializeOwned, Serialize};
 
+// 一次解析的结果：当前版本直接使用，旧版本同时给出永久备份文件名。
+pub enum Parsed<T> {
+    Current(T),
+    Migrated(T, &'static str),
+}
+
+// 当前版本内容无法识别与旧版本迁移失败需要不同提示，避免把损坏文件误报为迁移失败。
+pub enum ParseError {
+    Current(String),
+    Migration(String),
+}
+
+impl ParseError {
+    pub fn current(error: impl std::fmt::Display) -> Self {
+        Self::Current(error.to_string())
+    }
+
+    pub fn migration(error: impl std::fmt::Display) -> Self {
+        Self::Migration(error.to_string())
+    }
+}
+
+impl std::fmt::Display for ParseError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Current(error) | Self::Migration(error) => formatter.write_str(error),
+        }
+    }
+}
+
 pub trait Document: Default + Serialize + DeserializeOwned {
     fn validate(&self) -> Result<(), String>;
 
-    // 旧版本内容在这里升级为当前结构并给出永久备份文件名。
-    // 返回 None 表示不是可迁移内容，随后按当前版本严格反序列化。
-    fn migrate(_bytes: &[u8]) -> Result<Option<(Self, &'static str)>, String> {
-        Ok(None)
+    // 当前版本只反序列化一次；需要识别版本或兼容旧结构的文档再覆盖此方法。
+    fn parse(bytes: &[u8]) -> Result<Parsed<Self>, ParseError> {
+        serde_json::from_slice(bytes)
+            .map(Parsed::Current)
+            .map_err(ParseError::current)
     }
 }
 
@@ -53,33 +84,31 @@ impl<T: Document> DataFile<T> {
             }
             Err(error) => return Err(self.error("读取失败，原文件未被覆盖", error)),
         };
-        // 迁移钩子先于当前版本反序列化执行；只有它明确返回 None 才按现版本严格解析。
-        match T::migrate(&bytes) {
-            Ok(Some((value, backup))) => {
-                value
-                    .validate()
-                    .map_err(|error| self.error("迁移后的数据校验失败，已停止写入", error))?;
-                Ok(Snapshot {
-                    value,
-                    original: Some(bytes),
-                    backup: Some(backup),
-                })
+        // 当前版本一次解析完成；旧版本由各自的 parse 覆盖返回迁移值与永久备份名。
+        let (value, backup) = match T::parse(&bytes) {
+            Ok(Parsed::Current(value)) => (value, None),
+            Ok(Parsed::Migrated(value, backup)) => (value, Some(backup)),
+            Err(ParseError::Current(error)) => {
+                return Err(self.error("内容无法识别，已停止写入；请保留原文件并检查备份", error))
             }
-            Ok(None) => {
-                let value: T = serde_json::from_slice(&bytes).map_err(|error| {
-                    self.error("内容无法识别，已停止写入；请保留原文件并检查备份", error)
-                })?;
-                value
-                    .validate()
-                    .map_err(|error| self.error("校验失败，已停止写入", error))?;
-                Ok(Snapshot {
-                    value,
-                    original: Some(bytes),
-                    backup: None,
-                })
+            Err(ParseError::Migration(error)) => {
+                return Err(self.error("迁移失败，已停止写入", error))
             }
-            Err(error) => Err(self.error("迁移失败，已停止写入", error)),
+        };
+        if backup.is_some() {
+            value
+                .validate()
+                .map_err(|error| self.error("迁移后的数据校验失败，已停止写入", error))?;
+        } else {
+            value
+                .validate()
+                .map_err(|error| self.error("校验失败，已停止写入", error))?;
         }
+        Ok(Snapshot {
+            value,
+            original: Some(bytes),
+            backup,
+        })
     }
 
     // Preview and export may inspect migrated values without changing either live file.
@@ -134,11 +163,13 @@ impl<T: Document> DataFile<T> {
                 .original
                 .as_deref()
                 .ok_or_else(|| self.error("迁移源文件缺失，已停止写入", "内部状态不一致"))?;
-            let (value, backup) = T::migrate(source)
-                .map_err(|error| self.error("迁移失败，已停止写入", error))?
-                .ok_or_else(|| {
-                    self.error("迁移源文件无法重新迁移，已停止写入", "内部状态不一致")
-                })?;
+            let (value, backup) = match T::parse(source) {
+                Ok(Parsed::Migrated(value, backup)) => (value, backup),
+                Ok(Parsed::Current(_)) => {
+                    return Err(self.error("迁移源文件无法重新迁移，已停止写入", "内部状态不一致"))
+                }
+                Err(error) => return Err(self.error("迁移失败，已停止写入", error)),
+            };
             value
                 .validate()
                 .map_err(|error| self.error("迁移后的数据校验失败，已停止写入", error))?;
@@ -410,31 +441,38 @@ mod tests {
             Ok(())
         }
 
-        fn migrate(bytes: &[u8]) -> Result<Option<(Self, &'static str)>, String> {
+        fn parse(bytes: &[u8]) -> Result<Parsed<Self>, ParseError> {
             #[derive(Deserialize)]
             #[serde(rename_all = "camelCase", deny_unknown_fields)]
-            struct Legacy {
+            struct Shape {
                 version: u32,
                 count: usize,
+                #[serde(default)]
+                migrated: bool,
             }
-            let legacy: Legacy = match serde_json::from_slice(bytes) {
-                Ok(legacy) => legacy,
-                // 不是旧结构时交还给当前版本严格解析，损坏内容由调用方报错。
-                Err(_) => return Ok(None),
-            };
-            let backup = match legacy.version {
+            let shape: Shape = serde_json::from_slice(bytes).map_err(ParseError::current)?;
+            if shape.version == CURRENT_VERSION {
+                return Ok(Parsed::Current(Self {
+                    version: shape.version,
+                    count: shape.count,
+                    migrated: shape.migrated,
+                }));
+            }
+            let backup = match shape.version {
                 1 => "versioned.v1.json",
                 2 => "versioned.v2.json",
-                _ => return Ok(None),
+                version => {
+                    return Err(ParseError::migration(format!("不支持的数据版本 {version}")))
+                }
             };
-            Ok(Some((
+            Ok(Parsed::Migrated(
                 Self {
                     version: CURRENT_VERSION,
-                    count: legacy.count,
+                    count: shape.count,
                     migrated: true,
                 },
                 backup,
-            )))
+            ))
         }
     }
 
@@ -621,8 +659,8 @@ mod tests {
             fn validate(&self) -> Result<(), String> {
                 Err("升级值无效".into())
             }
-            fn migrate(_bytes: &[u8]) -> Result<Option<(Self, &'static str)>, String> {
-                Ok(Some((Self { value: 1 }, "invalid.v1.json")))
+            fn parse(_bytes: &[u8]) -> Result<Parsed<Self>, ParseError> {
+                Ok(Parsed::Migrated(Self { value: 1 }, "invalid.v1.json"))
             }
         }
 
