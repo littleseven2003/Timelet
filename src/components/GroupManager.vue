@@ -432,7 +432,7 @@ function choose(id: string | null) {
   max-width: 100%;
 }
 .group-trigger {
-  max-width: min(12rem, 100%);
+  max-width: min(8rem, 100%);
 }
 .group-trigger--selected {
   color: var(--ts-blue);

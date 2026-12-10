@@ -77,8 +77,8 @@ const status = computed(() => {
       <EntryTypeSymbol :type="entry.entryType" :class="['entry-row__symbol', entry.entryType]" />
       <span class="entry-row__body">
         <span class="entry-row__title"
-          >{{ entry.name
-          }}<span v-if="entry.pinned" class="pin" :aria-label="t('config.pinnedTag')"
+          ><span class="entry-row__name">{{ entry.name }}</span
+          ><span v-if="entry.pinned" class="pin" :aria-label="t('config.pinnedTag')"
             ><InterfaceSymbol name="pin" /></span
           ><span v-if="nearIsle" class="near-isle-tag">{{ t('config.nearIsleTag') }}</span></span
         >
@@ -100,7 +100,7 @@ const status = computed(() => {
         :disabled="disabled"
         @completing="$emit('completing', $event)"
       />
-      <div class="entry-row__actions">
+      <div class="entry-actions">
         <template v-if="!entry.archived">
           <button type="button" :disabled="disabled" @click="$emit('edit')">
             {{ t('config.edit') }}
@@ -201,7 +201,7 @@ const status = computed(() => {
 .entry-row__value {
   font-size: 19px;
   color: var(--ts-blue);
-  font-weight: 450;
+  font-weight: 400;
   text-align: right;
   font-variant-numeric: tabular-nums;
   max-width: 44%;
@@ -224,23 +224,12 @@ const status = computed(() => {
   margin: 4px 0 8px;
   color: var(--ts-text-2);
 }
-.entry-row__actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px 12px;
-  margin-top: 6px;
-}
-.entry-row__actions button {
-  border: none;
-  background: none;
-  font-size: 12px;
-  padding: 6px 0;
-  color: var(--ts-blue);
-  cursor: pointer;
-}
-.entry-row__actions .danger-text {
+.entry-actions .danger-text {
   color: var(--ts-coral);
   margin-left: auto;
+}
+.compact .entry-row__detail {
+  padding-inline-start: 30px;
 }
 .compact .entry-row__summary {
   display: grid;
@@ -260,7 +249,15 @@ const status = computed(() => {
   gap: 1px;
 }
 .compact .entry-row__title {
+  display: flex;
+  align-items: center;
   font-size: 13px;
+}
+.compact .pin {
+  flex-shrink: 0;
+}
+.compact .entry-row__name {
+  min-width: 0;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;

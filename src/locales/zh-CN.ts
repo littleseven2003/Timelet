@@ -271,6 +271,8 @@ export default {
     quickYesterday: '昨天',
     quick7Ago: '7 天前',
     timeNow: '现在',
+    previousMonth: '上一月',
+    nextMonth: '下一月',
     hourLabel: '时',
     minuteLabel: '分',
     unit: {

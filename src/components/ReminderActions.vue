@@ -50,13 +50,13 @@ function postpone(minutes: SnoozeMinutes) {
       <details ref="snoozeMenu" class="snooze-menu">
         <summary
           ref="snoozeSummary"
-          class="btn"
+          class="btn menu-trigger"
           :aria-disabled="disabled || busy"
           @click="(disabled || busy) && $event.preventDefault()"
         >
           {{ t('reminder.snooze') }}
         </summary>
-        <div class="snooze-options">
+        <div class="snooze-options menu-options">
           <button
             v-for="minutes in intervals"
             :key="minutes"
@@ -104,11 +104,6 @@ function postpone(minutes: SnoozeMinutes) {
 }
 .snooze-menu {
   position: relative;
-}
-.snooze-menu summary {
-  display: list-item;
-  list-style-position: inside;
-  line-height: 20px;
 }
 .snooze-options {
   display: flex;

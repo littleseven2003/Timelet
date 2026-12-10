@@ -584,20 +584,22 @@ defineExpose({ submit: () => form.value?.requestSubmit() });
 
 <style scoped>
 .editor {
-  max-width: 540px;
-  margin: 0 auto;
+  max-width: var(--ts-content-width);
 }
 header {
-  margin-bottom: 24px;
+  margin-bottom: 22px;
 }
 h1 {
   font-size: 24px;
   font-weight: 500;
+  line-height: 30px;
+  letter-spacing: 0.04em;
   margin: 8px 0 0;
 }
 .eyebrow {
-  font-size: 10px;
-  letter-spacing: 0.18em;
+  display: block;
+  font-size: 11px;
+  line-height: 16px;
   color: var(--ts-text-2);
 }
 fieldset {
@@ -640,24 +642,18 @@ fieldset {
   justify-content: space-between;
   width: 100%;
   text-align: left;
-  padding: 12px;
+  padding: 10px 12px;
   border: 1px solid var(--ts-line);
   background: var(--ts-surface);
   border-radius: 8px;
   color: var(--ts-text);
   cursor: pointer;
 }
-.frequency-select {
-  justify-self: start;
-  width: auto;
-  min-width: 168px;
-  padding: 8px 10px;
-  font-size: 12px;
-  cursor: pointer;
+.date-button:hover:not(:disabled) {
+  background: var(--ts-hover);
 }
+.frequency-select,
 .group-select {
-  padding: 8px 10px;
-  font-size: 12px;
   cursor: pointer;
 }
 .semantic-preview {
@@ -666,6 +662,7 @@ fieldset {
   align-items: center;
   padding: 16px;
   background: var(--ts-focus);
+  border: 1px solid var(--ts-line);
   border-radius: 10px 10px 20px 10px;
   color: var(--ts-blue);
 }
@@ -724,5 +721,13 @@ summary {
   font-size: 10px;
   min-width: 110px;
   color: var(--ts-text-2);
+}
+@media (max-width: 520px) {
+  .editor-actions {
+    justify-content: flex-end;
+  }
+  .editor-actions small {
+    flex-basis: 100%;
+  }
 }
 </style>

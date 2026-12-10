@@ -277,6 +277,8 @@ export default {
     quickYesterday: 'Yesterday',
     quick7Ago: '7d ago',
     timeNow: 'Now',
+    previousMonth: 'Previous month',
+    nextMonth: 'Next month',
     hourLabel: 'Hour',
     minuteLabel: 'Minute',
     unit: {

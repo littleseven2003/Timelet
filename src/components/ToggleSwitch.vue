@@ -20,6 +20,7 @@ function change(event: Event) {
 <style scoped>
 .toggle {
   appearance: none;
+  margin: 0;
   width: 38px;
   height: 22px;
   border-radius: 11px;
@@ -43,7 +44,7 @@ function change(event: Event) {
 }
 
 .toggle:checked {
-  background-color: var(--ts-primary);
+  background-color: var(--ts-brand);
 }
 
 .toggle:checked::after {

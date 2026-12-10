@@ -59,7 +59,11 @@ function endpoint(date: Date, timed: boolean) {
           <ul class="timeline__row">
             <slot :entry="entry" />
           </ul>
-          <div v-if="range" class="timeline__progress">
+          <div
+            v-if="range"
+            class="timeline__progress"
+            :class="{ 'timeline__progress--elapsed': entry.entryType === 'elapsed' }"
+          >
             <span :id="`timeline-start-${entry.id}`">
               {{ t('config.timeline.start', { date: endpoint(range.start, !!entry.time) }) }}
             </span>
@@ -137,8 +141,10 @@ function endpoint(date: Date, timed: boolean) {
 }
 .timeline__node + .timeline__node {
   margin-top: 4px;
+  border-top: 1px solid var(--ts-line);
 }
 .timeline__progress {
+  --progress-color: var(--ts-blue);
   display: flex;
   flex-wrap: wrap;
   justify-content: space-between;
@@ -148,11 +154,14 @@ function endpoint(date: Date, timed: boolean) {
   font-size: 11px;
   overflow-wrap: anywhere;
 }
+.timeline__progress--elapsed {
+  --progress-color: var(--ts-teal);
+}
 .timeline__progress progress {
   flex: 0 0 100%;
   width: 100%;
   height: 4px;
-  accent-color: var(--ts-blue);
+  accent-color: var(--progress-color);
   appearance: none;
   border: 0;
   border-radius: 4px;
@@ -163,7 +172,11 @@ function endpoint(date: Date, timed: boolean) {
   border-radius: 4px;
 }
 .timeline__progress progress::-webkit-progress-value {
-  background: var(--ts-blue);
+  background: var(--progress-color);
+  border-radius: 4px;
+}
+.timeline__progress progress::-moz-progress-bar {
+  background: var(--progress-color);
   border-radius: 4px;
 }
 .timeline__stage {

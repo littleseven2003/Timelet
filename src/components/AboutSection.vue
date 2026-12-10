@@ -47,7 +47,9 @@ async function openSource() {
     <a :href="sourceUrl" class="about__source" @click.prevent="openSource">
       {{ t('about.source') }}
     </a>
-    <p v-if="sourceError" role="alert">{{ t('about.sourceError', { url: sourceUrl }) }}</p>
+    <p v-if="sourceError" class="error-notice" role="alert">
+      {{ t('about.sourceError', { url: sourceUrl }) }}
+    </p>
   </section>
 </template>
 
@@ -56,7 +58,7 @@ async function openSource() {
   display: flex;
   flex-direction: column;
   gap: 16px;
-  max-width: 520px;
+  max-width: var(--ts-content-width);
 }
 
 .about__hero {
@@ -110,7 +112,7 @@ async function openSource() {
 
 .about__source {
   align-self: flex-start;
-  color: inherit;
+  color: var(--ts-blue);
   font-size: 13px;
 }
 </style>

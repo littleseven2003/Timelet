@@ -55,7 +55,12 @@ const arcValueParts = computed(() => {
 <template>
   <button
     class="feature"
-    :class="{ compact, elapsed: entry.entryType === 'elapsed', expired }"
+    :class="{
+      compact,
+      'feature--standalone': !progress,
+      elapsed: entry.entryType === 'elapsed',
+      expired,
+    }"
     type="button"
     :data-entry-id="entry.id"
     :aria-label="[entry.name, text, status].filter(Boolean).join(' · ')"
@@ -108,22 +113,32 @@ const arcValueParts = computed(() => {
       t('config.progressRange', { start: progress.start, end: progress.end })
     }}</span>
   </button>
-  <div v-if="pending && expanded" :id="`featured-detail-${entry.id}`" class="feature__detail">
+  <div
+    v-if="pending && expanded"
+    :id="`featured-detail-${entry.id}`"
+    class="feature__detail"
+    :class="{ compact }"
+  >
     <ReminderActions
       :entry="entry"
       :occurrence="pending"
       :disabled="disabled"
       @completing="$emit('completing', $event)"
     />
-    <button class="btn" type="button" :disabled="disabled" @click="$emit('edit', entry)">
-      {{ t('config.edit') }}
-    </button>
+    <div class="entry-actions">
+      <button type="button" :disabled="disabled" @click="$emit('edit', entry)">
+        {{ t('config.edit') }}
+      </button>
+    </div>
   </div>
 </template>
 
 <style scoped>
 .feature__detail {
-  padding: 4px 8px 8px;
+  padding: 2px 9px 13px 26px;
+}
+.feature__detail.compact {
+  padding: 2px 9px 13px 14px;
 }
 .feature {
   position: relative;
@@ -141,6 +156,10 @@ const arcValueParts = computed(() => {
   text-align: left;
   overflow: hidden;
   cursor: pointer;
+}
+.feature:hover {
+  background: var(--ts-hover);
+  border-color: var(--ts-current);
 }
 .feature::before {
   content: '';
@@ -168,7 +187,7 @@ const arcValueParts = computed(() => {
 }
 .feature__name {
   font-size: 19px;
-  font-weight: 550;
+  font-weight: 600;
   line-height: 1.5;
   overflow-wrap: anywhere;
 }
@@ -182,7 +201,6 @@ const arcValueParts = computed(() => {
 .feature.elapsed .feature__value {
   color: var(--ts-teal);
 }
-.feature.expired .feature__meaning,
 .feature.expired .feature__standalone-value,
 .feature.expired .feature__value {
   color: var(--ts-coral);
@@ -212,8 +230,9 @@ const arcValueParts = computed(() => {
 .arc__number {
   position: absolute;
   top: 31px;
-  left: 0;
-  width: 100%;
+  left: 50%;
+  width: 70px;
+  transform: translateX(-50%);
   text-align: center;
   font-size: 42px;
   line-height: 1;
@@ -230,8 +249,6 @@ const arcValueParts = computed(() => {
 }
 .arc__number--timed {
   top: 24px;
-  left: 26px;
-  width: 88px;
   height: 74px;
   display: flex;
   flex-direction: column;
@@ -264,7 +281,7 @@ const arcValueParts = computed(() => {
 .arc__end {
   right: 7px;
 }
-.compact {
+.feature.compact {
   display: flex;
   min-height: 0;
   align-items: center;
@@ -301,14 +318,17 @@ const arcValueParts = computed(() => {
 }
 .feature__standalone-value {
   position: relative;
-  flex: none;
-  max-width: 46%;
+  justify-self: end;
+  white-space: nowrap;
   color: var(--ts-blue);
   font-size: 28px;
-  font-weight: 450;
+  font-weight: 400;
   line-height: 1.3;
   text-align: right;
   font-variant-numeric: tabular-nums;
+}
+.feature.feature--standalone:not(.compact) {
+  grid-template-columns: minmax(0, 1fr) auto;
 }
 .tide {
   position: absolute;
@@ -360,8 +380,6 @@ const arcValueParts = computed(() => {
   }
   .arc__number--timed {
     top: 21px;
-    left: 22px;
-    width: 78px;
     height: 65px;
     gap: 5px;
     font-size: 20px;
@@ -374,6 +392,28 @@ const arcValueParts = computed(() => {
   }
   .arc__end {
     right: 6px;
+  }
+}
+@media (max-width: 520px) {
+  .feature:not(.compact),
+  .feature.feature--standalone:not(.compact) {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 10px;
+    min-height: 0;
+    padding: 14px;
+  }
+  .feature__copy {
+    gap: 4px;
+  }
+  .arc,
+  .feature__standalone-value {
+    justify-self: start;
+  }
+  .feature__standalone-value {
+    font-size: 23px;
+  }
+  .feature__detail {
+    padding-inline-start: 14px;
   }
 }
 </style>
