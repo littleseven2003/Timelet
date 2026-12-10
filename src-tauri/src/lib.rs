@@ -42,6 +42,11 @@ pub fn run() {
             settings::apply_startup_visibility(app.handle());
             Ok(())
         })
+        .on_window_event(|window, event| {
+            if window.label() == "config" && matches!(event, tauri::WindowEvent::Destroyed) {
+                window.state::<backup::ImportPreview>().clear();
+            }
+        })
         .invoke_handler(tauri::generate_handler![
             storage::entry_list,
             storage::entry_save,
@@ -65,6 +70,7 @@ pub fn run() {
             backup::backup_export,
             backup::backup_open_folder,
             backup::backup_preview,
+            backup::backup_cancel_preview,
             backup::backup_import,
             settings::settings_get,
             settings::settings_set,

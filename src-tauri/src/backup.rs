@@ -206,7 +206,46 @@ struct Prepared {
 }
 
 #[derive(Default)]
-pub struct ImportPreview(Mutex<Option<Prepared>>);
+pub struct ImportPreview(Mutex<PendingPreview>);
+
+#[derive(Default)]
+struct PendingPreview {
+    generation: u64,
+    prepared: Option<Prepared>,
+}
+
+impl ImportPreview {
+    fn reset(&self) -> Result<u64, String> {
+        let (generation, previous) = {
+            let mut state = self.0.lock().map_err(|error| error.to_string())?;
+            state.generation += 1;
+            (state.generation, state.prepared.take())
+        };
+        drop(previous);
+        Ok(generation)
+    }
+
+    pub(crate) fn clear(&self) {
+        let _ = self.reset();
+    }
+
+    fn install(&self, generation: u64, prepared: Prepared) -> Result<(), String> {
+        let mut state = self.0.lock().map_err(|error| error.to_string())?;
+        if state.generation != generation {
+            return Err("导入预览已失效，请重新选择文件".into());
+        }
+        state.prepared = Some(prepared);
+        Ok(())
+    }
+
+    fn take(&self, token: &str) -> Result<Option<Prepared>, String> {
+        let mut state = self.0.lock().map_err(|error| error.to_string())?;
+        Ok(match state.prepared.as_ref() {
+            Some(preview) if preview.token == token => state.prepared.take(),
+            _ => None,
+        })
+    }
+}
 
 fn summarize(current: &Store, incoming: &Store, token: String) -> Preview {
     let mut entries = Counts::default();
@@ -392,12 +431,16 @@ pub struct SavedBackup {
 }
 
 #[tauri::command]
-pub fn backup_export(
-    app: AppHandle,
-    live: State<'_, EntryStore>,
-    settings: State<'_, SettingsStore>,
-) -> Result<SavedBackup, String> {
-    let folder = folder(&app)?;
+pub async fn backup_export(app: AppHandle) -> Result<SavedBackup, String> {
+    tauri::async_runtime::spawn_blocking(move || export(&app))
+        .await
+        .map_err(|error| error.to_string())?
+}
+
+fn export(app: &AppHandle) -> Result<SavedBackup, String> {
+    let live = app.state::<EntryStore>();
+    let settings = app.state::<SettingsStore>();
+    let folder = folder(app)?;
     let current = live.0.inspect(|store| snapshot(store, &settings))?;
     let path = Backup::write(current, &folder, FORMAT)?;
     let warnings = app
@@ -414,60 +457,81 @@ pub fn backup_export(
 }
 
 #[tauri::command]
-pub fn backup_open_folder(app: AppHandle) -> Result<(), String> {
-    let folder = folder(&app)?;
-    fs::create_dir_all(&folder).map_err(|error| error.to_string())?;
-    app.opener()
-        .open_path(folder.to_string_lossy(), None::<&str>)
-        .map_err(|error| error.to_string())
+pub async fn backup_open_folder(app: AppHandle) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let folder = folder(&app)?;
+        fs::create_dir_all(&folder).map_err(|error| error.to_string())?;
+        app.opener()
+            .open_path(folder.to_string_lossy(), None::<&str>)
+            .map_err(|error| error.to_string())
+    })
+    .await
+    .map_err(|error| error.to_string())?
 }
 
 #[tauri::command]
-pub fn backup_preview(
-    live: State<'_, EntryStore>,
-    settings: State<'_, SettingsStore>,
-    state: State<'_, ImportPreview>,
+pub async fn backup_preview(
+    app: AppHandle,
+    window: tauri::WebviewWindow,
     json: String,
 ) -> Result<Preview, String> {
-    let mut prepared = state.0.lock().map_err(|error| error.to_string())?;
-    *prepared = None;
+    let generation = app.state::<ImportPreview>().reset()?;
+    tauri::async_runtime::spawn_blocking(move || {
+        // The close event invalidates a preview while parsing is in progress.
+        window.is_visible().map_err(|error| error.to_string())?;
+        prepare(&app, json, generation)
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+fn prepare(app: &AppHandle, json: String, generation: u64) -> Result<Preview, String> {
+    let live = app.state::<EntryStore>();
+    let settings = app.state::<SettingsStore>();
     let incoming = Backup::parse(&json)?;
     let baseline = live.0.inspect(|store| snapshot(store, &settings))?;
-    static TOKEN: AtomicU64 = AtomicU64::new(0);
-    let token = TOKEN.fetch_add(1, Ordering::Relaxed).to_string();
+    let token = generation.to_string();
     let preview = summarize(&baseline, &incoming, token.clone());
-    *prepared = Some(Prepared {
-        token,
-        baseline,
-        incoming,
-    });
+    app.state::<ImportPreview>().install(
+        generation,
+        Prepared {
+            token,
+            baseline,
+            incoming,
+        },
+    )?;
     Ok(preview)
 }
 
 #[tauri::command]
-pub fn backup_import(
+pub fn backup_cancel_preview(state: State<'_, ImportPreview>, token: String) -> Result<(), String> {
+    drop(state.take(&token)?);
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn backup_import(
     app: AppHandle,
-    live: State<'_, EntryStore>,
-    settings: State<'_, SettingsStore>,
-    state: State<'_, ImportPreview>,
     token: String,
     strategy: Strategy,
 ) -> Result<SavedBackup, String> {
-    let prepared = {
-        let mut pending = state.0.lock().map_err(|error| error.to_string())?;
-        if pending
-            .as_ref()
-            .is_none_or(|prepared| prepared.token != token)
-        {
-            return Err("导入预览已失效，请重新选择文件".into());
-        }
-        pending.take().ok_or("导入预览已失效，请重新选择文件")?
-    };
+    tauri::async_runtime::spawn_blocking(move || import(&app, token, strategy))
+        .await
+        .map_err(|error| error.to_string())?
+}
+
+fn import(app: &AppHandle, token: String, strategy: Strategy) -> Result<SavedBackup, String> {
+    let live = app.state::<EntryStore>();
+    let settings = app.state::<SettingsStore>();
+    let prepared = app
+        .state::<ImportPreview>()
+        .take(&token)?
+        .ok_or("导入预览已失效，请重新选择文件")?;
     let guard = settings.update_guard()?;
-    let (path, before, after) = restore(&live.0, prepared, strategy, &folder(&app)?, &settings)?;
+    let (path, before, after) = restore(&live.0, prepared, strategy, &folder(app)?, &settings)?;
     let mut warnings = Vec::new();
     if before.hide_app_icon != after.hide_app_icon {
-        if let Err(error) = settings::apply_icon_visibility(&app, after.hide_app_icon) {
+        if let Err(error) = settings::apply_icon_visibility(app, after.hide_app_icon) {
             warnings.push(error);
         }
     }
@@ -497,6 +561,24 @@ pub fn backup_import(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn closing_invalidates_late_parses_and_cancellation_matches_only_its_token() {
+        let preview = ImportPreview::default();
+        let prepared = |generation: u64| Prepared {
+            token: generation.to_string(),
+            baseline: Store::default(),
+            incoming: Store::default(),
+        };
+        let closed = preview.reset().unwrap();
+        preview.clear();
+        let current = preview.reset().unwrap();
+        preview.install(current, prepared(current)).unwrap();
+        assert!(preview.install(closed, prepared(closed)).is_err());
+        assert!(preview.take(&closed.to_string()).unwrap().is_none());
+        assert!(preview.take(&current.to_string()).unwrap().is_some());
+        assert!(preview.take(&current.to_string()).unwrap().is_none());
+    }
     use crate::reminders::{Occurrence, OccurrenceStatus};
     use serde_json::json;
 
