@@ -242,6 +242,7 @@ impl Document for Store {
                 return Err(format!("分组名称「{}」重复", group.name));
             }
         }
+        // 条目 ID 同时用于重复校验和提醒记录索引，构建一次后复用。
         let mut entries_by_id = HashMap::with_capacity(self.entries.len());
         for entry in &self.entries {
             if entry.id.is_empty() || entries_by_id.insert(entry.id.as_str(), entry).is_some() {
@@ -284,12 +285,6 @@ impl Document for Store {
                 }
             }
         }
-        // 提醒发生记录按条目 ID 索引一次，避免每条记录都线性扫描全部条目。
-        let entries_by_id: HashMap<&str, &Entry> = self
-            .entries
-            .iter()
-            .map(|entry| (entry.id.as_str(), entry))
-            .collect();
         if self.near_isle_entry_id.as_ref().is_some_and(|id| {
             entries_by_id
                 .get(id.as_str())

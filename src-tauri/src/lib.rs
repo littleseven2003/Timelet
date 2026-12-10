@@ -38,7 +38,15 @@ pub fn run() {
             app.manage(backup::ImportPreview::default());
             tray::init(app.handle())?;
             #[cfg(target_os = "macos")]
-            reminder_commands::init(app.handle())?;
+            {
+                use tauri::Emitter;
+
+                reminder_commands::init(app.handle())?;
+                let handle = app.handle().clone();
+                notifications::observe_clock(move || {
+                    let _ = handle.emit(notifications::CLOCK_CHANGED, ());
+                });
+            }
             settings::apply_startup_visibility(app.handle());
             Ok(())
         })

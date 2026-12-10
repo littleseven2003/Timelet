@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use chrono::{DateTime, TimeDelta, TimeZone, Utc};
 
@@ -10,8 +10,12 @@ use crate::{
     storage::{Entry, EntryStore},
 };
 
-const POLL_SECONDS: i64 = 5;
+// 事件驱动调度只在活动窗口内补发“刚跨过”的提醒；窗口外的旧记录不补发。
+const ACTIVE_CROSSING_SECONDS: i64 = 10;
 const SENDS_PER_TICK: usize = 3;
+const RETRY_SECONDS: i64 = 30;
+const DUE_BACKLOG_DELAY_SECONDS: i64 = 1;
+const OWNED_PREFIX: &str = "timelet:";
 
 pub(crate) trait NotificationAdapter {
     fn snapshot(&self) -> Result<SystemNotifications, String>;
@@ -54,14 +58,36 @@ pub(crate) enum SubmitResult {
     Uncertain(String),
 }
 
-#[derive(Default)]
 pub(crate) struct Scheduler {
     previous_tick: Option<DateTime<Utc>>,
+    armed_deadline: Option<DateTime<Utc>>,
+    // 首次运行或系统提交状态未知时才查询通知中心，避免空闲时反复 IPC。
+    snapshot_due: bool,
+    snapshot_not_before: Option<DateTime<Utc>>,
+    // 本进程已提交但尚未确认撤销的系统标识；用于无快照时清理归档/完成的通知。
+    tracked: HashSet<String>,
+}
+
+impl Default for Scheduler {
+    fn default() -> Self {
+        Self {
+            previous_tick: None,
+            armed_deadline: None,
+            snapshot_due: true,
+            snapshot_not_before: None,
+            tracked: HashSet::new(),
+        }
+    }
+}
+
+pub(crate) struct TickOutcome {
+    pub(crate) changed: bool,
+    pub(crate) wake_at: Option<DateTime<Utc>>,
 }
 
 struct Submission {
     id: String,
-    occurrences: Vec<(String, DateTime<Utc>)>,
+    occurrences: HashMap<String, DateTime<Utc>>,
     request: SystemRequest,
 }
 
@@ -69,40 +95,102 @@ impl Submission {
     fn matches(&self, occurrence: &Occurrence) -> bool {
         occurrence.submission_id.as_deref() == Some(&self.id)
             && occurrence.delivery == DeliveryStatus::Submitting
-            && self
-                .occurrences
-                .iter()
-                .any(|(id, time)| *id == occurrence.id && *time == occurrence.effective_at)
+            && self.occurrences.get(&occurrence.id) == Some(&occurrence.effective_at)
     }
 }
 
 impl Scheduler {
+    pub(crate) fn clock_changed(&mut self) {
+        self.previous_tick = None;
+        self.armed_deadline = None;
+        self.snapshot_not_before = None;
+    }
+
+    pub(crate) fn invalidate_receipts(&mut self) {
+        self.snapshot_due = true;
+    }
+
     pub(crate) fn tick<Tz: TimeZone>(
         &mut self,
         store: &EntryStore,
         adapter: &impl NotificationAdapter,
         now: DateTime<Utc>,
         tz: &Tz,
-    ) -> Result<bool, String> {
-        let system = adapter.snapshot().ok();
-        let previous_tick = self.previous_tick;
-        let (submissions, obsolete, prepared, paused) =
-            store.transact_reminders(|entries, state| {
+    ) -> Result<TickOutcome, String> {
+        // 仅在启动恢复或存在待确认提交时读取系统通知快照。
+        let requested_snapshot = self.snapshot_due
+            && self
+                .snapshot_not_before
+                .is_none_or(|retry_at| now >= retry_at);
+        let mut snapshot_failed = false;
+        let system = if requested_snapshot {
+            self.snapshot_not_before = Some(now + TimeDelta::seconds(RETRY_SECONDS));
+            match adapter.snapshot() {
+                Ok(system) => {
+                    self.tracked = system
+                        .ids()
+                        .filter(|id| owned_system_id(id))
+                        .map(str::to_owned)
+                        .collect();
+                    Some(system)
+                }
+                Err(_) => {
+                    snapshot_failed = true;
+                    None
+                }
+            }
+        } else {
+            None
+        };
+        // 长时间正常睡眠后，只把此前实际预约过的边界当作主动跨越。
+        let crossing = self
+            .previous_tick
+            .filter(|previous| {
+                now >= *previous && now - *previous <= TimeDelta::seconds(ACTIVE_CROSSING_SECONDS)
+            })
+            .or_else(|| {
+                self.armed_deadline
+                    .filter(|deadline| {
+                        now >= *deadline
+                            && now - *deadline <= TimeDelta::seconds(ACTIVE_CROSSING_SECONDS)
+                    })
+                    .map(|deadline| deadline - TimeDelta::nanoseconds(1))
+            });
+        let tracked = &self.tracked;
+        let (submissions, obsolete, prepared, paused, mut snapshot_due, mut wake_at) = store
+            .transact_reminders(|entries, state| {
                 let mut changed = reconcile(state, system.as_ref());
-                let obsolete = obsolete_requests(state, system.as_ref());
+                let obsolete = obsolete_requests(state, tracked);
                 let paused = is_paused(state, now);
-                changed |= materialize(entries, state, now, previous_tick, tz, paused)?;
+                // claim 会把记录标为 Submitting；待确认只统计 claim 之前的未知状态。
+                let snapshot_due = unresolved(state);
+                changed |= materialize(entries, state, now, crossing, tz, paused)?;
                 let submissions = if paused {
                     Vec::new()
                 } else {
-                    claim(entries, state, now, previous_tick)
+                    claim(entries, state, now, crossing)
                 };
                 changed |= !submissions.is_empty();
-                Ok(((submissions, obsolete, changed, paused), changed))
+                let wake_at = next_wake(entries, state, now, tz, paused);
+                Ok((
+                    (
+                        submissions,
+                        obsolete,
+                        changed,
+                        paused,
+                        snapshot_due,
+                        wake_at,
+                    ),
+                    changed,
+                ))
             })?;
         self.previous_tick = (!paused).then_some(now);
+        self.armed_deadline = (!paused).then_some(wake_at).flatten();
         if !obsolete.is_empty() {
             adapter.withdraw(&obsolete);
+            for id in &obsolete {
+                self.tracked.remove(id);
+            }
         }
         let mut changed = prepared;
         for mut submission in submissions {
@@ -153,12 +241,40 @@ impl Scheduler {
                 }
                 Ok(((updated, keep), updated))
             })?;
+            match &outcome {
+                Some(SubmitResult::Accepted) => {
+                    if keep {
+                        self.tracked.insert(submission.id.clone());
+                    }
+                }
+                Some(SubmitResult::Uncertain(_)) => {
+                    snapshot_due = true;
+                    if keep {
+                        self.tracked.insert(submission.id.clone());
+                    }
+                }
+                Some(SubmitResult::Failed(_)) | None => {}
+            }
             if !keep && outcome.is_some() {
-                adapter.withdraw(&[submission.id]);
+                adapter.withdraw(std::slice::from_ref(&submission.id));
+                self.tracked.remove(&submission.id);
             }
             changed |= updated;
         }
-        Ok(changed)
+        if (requested_snapshot && snapshot_failed) || (self.snapshot_due && !requested_snapshot) {
+            snapshot_due = true;
+        }
+        self.snapshot_due = snapshot_due;
+        if snapshot_due {
+            // 丢失回执或系统状态未知时稍后重新核对，而不是退回高频轮询。
+            let confirm_at = self
+                .snapshot_not_before
+                .filter(|retry_at| *retry_at > now)
+                .unwrap_or(now + TimeDelta::seconds(RETRY_SECONDS));
+            self.snapshot_not_before = Some(confirm_at);
+            wake_at = Some(wake_at.map_or(confirm_at, |wake| wake.min(confirm_at)));
+        }
+        Ok(TickOutcome { changed, wake_at })
     }
 }
 
@@ -175,6 +291,21 @@ fn system_id(occurrence: &Occurrence) -> &str {
         .submission_id
         .as_deref()
         .unwrap_or(&occurrence.id)
+}
+
+fn owned_system_id(id: &str) -> bool {
+    id.starts_with(OWNED_PREFIX) || id.starts_with(SUMMARY_PREFIX)
+}
+
+// 本进程记录中仍需要存在的系统请求。找不到的系统标识交由撤销清理。
+fn unresolved(state: &ReminderState) -> bool {
+    state.occurrences.iter().any(|occurrence| {
+        visible(occurrence)
+            && matches!(
+                occurrence.delivery,
+                DeliveryStatus::Submitting | DeliveryStatus::NeedsConfirmation
+            )
+    })
 }
 
 fn reconcile(state: &mut ReminderState, system: Option<&SystemNotifications>) -> bool {
@@ -199,10 +330,7 @@ fn reconcile(state: &mut ReminderState, system: Option<&SystemNotifications>) ->
     changed
 }
 
-fn obsolete_requests(state: &ReminderState, system: Option<&SystemNotifications>) -> Vec<String> {
-    let Some(system) = system else {
-        return Vec::new();
-    };
+fn obsolete_requests(state: &ReminderState, tracked: &HashSet<String>) -> Vec<String> {
     let live: HashSet<_> = state
         .occurrences
         .iter()
@@ -217,14 +345,58 @@ fn obsolete_requests(state: &ReminderState, system: Option<&SystemNotifications>
         })
         .map(system_id)
         .collect();
-    let obsolete: HashSet<_> = system
-        .ids()
-        .filter(|id| {
-            (id.starts_with("timelet:") || id.starts_with(SUMMARY_PREFIX)) && !live.contains(id)
-        })
-        .map(str::to_owned)
-        .collect();
-    obsolete.into_iter().collect()
+    tracked
+        .iter()
+        .filter(|id| !live.contains(id.as_str()))
+        .cloned()
+        .collect()
+}
+
+// 下一次需要调度器醒来的时间：暂停结束、待发送/稍后重开的发生，或条目的下一计划节点。
+fn next_wake<Tz: TimeZone>(
+    entries: &[Entry],
+    state: &ReminderState,
+    now: DateTime<Utc>,
+    tz: &Tz,
+    paused: bool,
+) -> Option<DateTime<Utc>> {
+    let mut next: Option<DateTime<Utc>> = None;
+    let mut consider = |when: DateTime<Utc>| {
+        if when > now && next.is_none_or(|current| when < current) {
+            next = Some(when);
+        }
+    };
+    if paused {
+        if let Some(until) = state.paused_until {
+            consider(until);
+        }
+        return next;
+    }
+    if let Some(until) = state.paused_until.filter(|until| *until > now) {
+        consider(until);
+    }
+    for occurrence in &state.occurrences {
+        if !visible(occurrence) {
+            continue;
+        }
+        if occurrence.delivery == DeliveryStatus::Pending {
+            if occurrence.effective_at > now {
+                consider(occurrence.effective_at);
+            } else {
+                // 本拍受发送上限限制的到期记录，很快再补发。
+                consider(now + TimeDelta::seconds(DUE_BACKLOG_DELAY_SECONDS));
+            }
+        }
+    }
+    for entry in entries {
+        let Some(schedule) = calculate_schedule(entry, now, tz) else {
+            continue;
+        };
+        if let Some(next_time) = schedule.next {
+            consider(next_time.planned_at);
+        }
+    }
+    next
 }
 
 fn materialize<Tz: TimeZone>(
@@ -235,7 +407,18 @@ fn materialize<Tz: TimeZone>(
     tz: &Tz,
     paused: bool,
 ) -> Result<bool, String> {
-    let mut changed = false;
+    let mut latest_by_rule = HashMap::new();
+    let mut planned = HashSet::new();
+    for occurrence in &state.occurrences {
+        let key = (occurrence.entry_id.as_str(), occurrence.revision.as_str());
+        let date = occurrence
+            .local_date
+            .unwrap_or_else(|| occurrence.planned_at.with_timezone(tz).date_naive());
+        let latest = latest_by_rule.entry(key).or_insert(date);
+        *latest = (*latest).max(date);
+        planned.insert((key, occurrence.planned_at));
+    }
+    let mut new_occurrences = Vec::new();
     for entry in entries {
         let Some(rule) = &entry.notification else {
             continue;
@@ -254,21 +437,14 @@ fn materialize<Tz: TimeZone>(
         };
         if entry.entry_type == "elapsed"
             && due.planned_at != now
-            && !previous_tick.is_some_and(|previous| {
-                previous < due.planned_at && now - previous <= TimeDelta::seconds(POLL_SECONDS * 2)
-            })
+            && previous_tick.is_none_or(|previous| previous >= due.planned_at)
         {
+            // 重启、唤醒或长时间空闲跨过的旧时刻不补发；仅在活动窗口内生效。
             continue;
         }
-        let already_recorded = state.occurrences.iter().any(|occurrence| {
-            occurrence.entry_id == entry.id
-                && occurrence.revision == rule.revision
-                && (!multiple
-                    || occurrence.planned_at == due.planned_at
-                    || occurrence
-                        .local_date
-                        .unwrap_or_else(|| occurrence.planned_at.with_timezone(tz).date_naive())
-                        >= due.local_date)
+        let rule_key = (entry.id.as_str(), rule.revision.as_str());
+        let already_recorded = latest_by_rule.get(&rule_key).is_some_and(|latest| {
+            !multiple || *latest >= due.local_date || planned.contains(&(rule_key, due.planned_at))
         });
         if already_recorded {
             continue;
@@ -276,9 +452,10 @@ fn materialize<Tz: TimeZone>(
         let mut occurrence =
             Occurrence::new(entry.id.clone(), rule.revision.clone(), due.planned_at)?;
         occurrence.local_date = Some(due.local_date);
-        state.occurrences.push(occurrence);
-        changed = true;
+        new_occurrences.push(occurrence);
     }
+    let changed = !new_occurrences.is_empty();
+    state.occurrences.extend(new_occurrences);
     Ok(changed)
 }
 
@@ -288,9 +465,6 @@ fn claim(
     now: DateTime<Utc>,
     previous: Option<DateTime<Utc>>,
 ) -> Vec<Submission> {
-    let recent_tick = previous.filter(|previous| {
-        now >= *previous && now - *previous <= TimeDelta::seconds(POLL_SECONDS * 2)
-    });
     let mut due: Vec<_> = state
         .occurrences
         .iter_mut()
@@ -303,7 +477,7 @@ fn claim(
     due.sort_by(|a, b| a.effective_at.cmp(&b.effective_at).then(a.id.cmp(&b.id)));
     let overdue_end = due.partition_point(|occurrence| {
         occurrence.effective_at < now
-            && recent_tick.is_none_or(|previous| occurrence.effective_at <= previous)
+            && previous.is_none_or(|previous| occurrence.effective_at <= previous)
     });
     let mut submissions = Vec::new();
     if overdue_end > 3 {
@@ -327,7 +501,7 @@ fn claim(
             continue;
         };
         let id = occurrence.request_id();
-        let occurrences = vec![prepare(occurrence, &id)];
+        let occurrences = HashMap::from([prepare(occurrence, &id)]);
         let request = SystemRequest::Reminder {
             id: id.clone(),
             occurrence_id: occurrence.id.clone(),
@@ -415,10 +589,12 @@ mod tests {
         fail: Cell<bool>,
         lose_receipt: Cell<bool>,
         snapshot_error: Cell<bool>,
+        snapshots: Cell<usize>,
     }
 
     impl NotificationAdapter for Adapter {
         fn snapshot(&self) -> Result<SystemNotifications, String> {
+            self.snapshots.set(self.snapshots.get() + 1);
             if self.snapshot_error.get() {
                 return Err("系统快照暂不可用".into());
             }
@@ -493,6 +669,35 @@ mod tests {
         scheduler.tick(&fixture.store, &adapter, due, &Utc).unwrap();
         assert_eq!(fixture.occurrences()[0].delivery, DeliveryStatus::Submitted);
         assert_eq!(adapter.sends.borrow().len(), 1);
+    }
+
+    #[test]
+    fn next_deadline_wakes_the_loop_and_long_idle_still_keeps_the_active_window() {
+        let due = instant("2026-10-19T09:00:00Z");
+        let fixture = Fixture::new(&[entry("elapsed", "elapsed", None)]);
+        let adapter = Adapter::default();
+        let mut scheduler = Scheduler::default();
+        let outcome = scheduler
+            .tick(&fixture.store, &adapter, due - TimeDelta::hours(1), &Utc)
+            .unwrap();
+        assert_eq!(outcome.wake_at, Some(due));
+        assert!(fixture.occurrences().is_empty());
+
+        // 计时器在截止后 1 秒唤醒时仍属于活动跨越，即使上一拍在一小时前。
+        scheduler
+            .tick(&fixture.store, &adapter, due + TimeDelta::seconds(1), &Utc)
+            .unwrap();
+        assert_eq!(fixture.occurrences()[0].delivery, DeliveryStatus::Submitted);
+
+        let late = Fixture::new(&[entry("elapsed", "elapsed", None)]);
+        let mut restarted = Scheduler::default();
+        restarted
+            .tick(&late.store, &adapter, due - TimeDelta::hours(1), &Utc)
+            .unwrap();
+        restarted
+            .tick(&late.store, &adapter, due + TimeDelta::seconds(11), &Utc)
+            .unwrap();
+        assert!(late.occurrences().is_empty());
     }
 
     #[test]
@@ -600,12 +805,41 @@ mod tests {
             .iter()
             .all(|o| o.delivery == DeliveryStatus::Submitting));
         adapter.snapshot_error.set(false);
+        scheduler.invalidate_receipts();
         scheduler.tick(&fixture.store, &adapter, due, &Utc).unwrap();
+        assert!(fixture
+            .occurrences()
+            .iter()
+            .all(|o| o.delivery == DeliveryStatus::Submitting));
+        scheduler
+            .tick(
+                &fixture.store,
+                &adapter,
+                due + TimeDelta::seconds(RETRY_SECONDS),
+                &Utc,
+            )
+            .unwrap();
         let records = fixture.occurrences();
         assert_eq!(records[0].delivery, DeliveryStatus::Submitted);
         assert_eq!(records[1].delivery, DeliveryStatus::Submitted);
         assert_eq!(records[2].delivery, DeliveryStatus::NeedsConfirmation);
         assert!(adapter.sends.borrow().is_empty());
+    }
+
+    #[test]
+    fn a_clock_change_does_not_treat_a_sleep_crossing_as_active() {
+        let due = instant("2026-10-19T09:00:00Z");
+        let fixture = Fixture::new(&[entry("elapsed", "elapsed", None)]);
+        let adapter = Adapter::default();
+        let mut scheduler = Scheduler::default();
+        scheduler
+            .tick(&fixture.store, &adapter, due - TimeDelta::hours(1), &Utc)
+            .unwrap();
+        scheduler.clock_changed();
+        scheduler
+            .tick(&fixture.store, &adapter, due + TimeDelta::seconds(1), &Utc)
+            .unwrap();
+        assert!(fixture.occurrences().is_empty());
     }
 
     #[test]
@@ -710,6 +944,29 @@ mod tests {
         scheduler.tick(&fixture.store, &adapter, now, &Utc).unwrap();
         assert_eq!(*adapter.removed.borrow(), [id]);
         assert_eq!(*adapter.delivered.borrow(), ["other-app-request"]);
+    }
+
+    #[test]
+    fn external_invalidation_wakes_without_reopening_the_system_snapshot() {
+        let fixture = Fixture::new(&[entry("task", "reminder", Some("daily"))]);
+        let adapter = Adapter::default();
+        let now = instant("2026-10-19T09:00:01Z");
+        let mut scheduler = Scheduler::default();
+        let outcome = scheduler.tick(&fixture.store, &adapter, now, &Utc).unwrap();
+        assert_eq!(adapter.snapshots.get(), 1);
+        assert!(outcome.wake_at.is_some_and(|wake| wake > now));
+        let id = fixture.occurrences()[0].id.clone();
+
+        // entries-changed 等外部失效事件会立即唤醒；归档后无需再次查询系统快照。
+        let path = fixture.dir.join("entries.json");
+        let mut doc: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        doc["entries"][0]["archived"] = json!(true);
+        doc["reminderState"]["occurrences"] = json!([]);
+        fs::write(&path, serde_json::to_vec(&doc).unwrap()).unwrap();
+        let outcome = scheduler.tick(&fixture.store, &adapter, now, &Utc).unwrap();
+        assert_eq!(adapter.snapshots.get(), 1);
+        assert_eq!(*adapter.removed.borrow(), [id]);
+        assert_eq!(outcome.wake_at, None);
     }
 
     #[test]
