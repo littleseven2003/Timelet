@@ -246,6 +246,34 @@ test('整月差对称，时刻正数日不误称过期，无效日期不产生�
   assert.equal(u.entryProgress(entry({ createdAt: 'broken' }), now), null);
 });
 
+test('结构刷新边界取最早到期或次日零点', () => {
+  process.env.TZ = 'Asia/Shanghai';
+  const now = Date.parse('2026-09-07T08:00');
+  assert.equal(u.nextStructureBoundary([], now), Date.parse('2026-09-08T00:00'));
+  const timed = entry({ id: 'timed', date: '2026-09-07', time: '10:00' });
+  assert.equal(u.nextStructureBoundary([timed], now), Date.parse('2026-09-07T10:00') + 1);
+  const daily = entry({ id: 'daily', date: '2026-09-01', time: '09:00', repeat: 'daily' });
+  assert.equal(u.nextStructureBoundary([daily], now), Date.parse('2026-09-07T09:00') + 1);
+  const dated = entry({ id: 'dated', date: '2026-09-07' });
+  assert.equal(u.nextStructureBoundary([dated], now), Date.parse('2026-09-08T00:00'));
+});
+
+test('面板先按分区展开，置顶不跨区提前', () => {
+  const now = new Date('2026-09-10T12:00:00').getTime();
+  const elapsed = entry({ id: 'elapsed', entryType: 'elapsed', date: '2026-09-01' });
+  const laterPinned = entry({ id: 'pinned', pinned: true, date: '2026-09-20' });
+  const nowItem = entry({ id: 'now', date: '2026-09-10' });
+  const selected = u.panelSelection([laterPinned, elapsed, nowItem], null, now, true, 6);
+  assert.deepEqual(
+    selected.groups.map((group) => [group.key, group.items.map((item) => item.id)]),
+    [
+      ['now', ['now']],
+      ['elapsed', ['elapsed']],
+      ['later', ['pinned']],
+    ],
+  );
+});
+
 const reminder = (extra = {}) => entry({ entryType: 'reminder', time: '09:00', ...extra });
 
 test('提醒筛选可匹配标题和备注，并排除其它类型', () => {

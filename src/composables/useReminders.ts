@@ -1,5 +1,4 @@
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
-import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import {
   completeReminder,
   getReminderPermission,
@@ -16,6 +15,13 @@ import {
 } from '../api/entries';
 import type { Entry, Occurrence, ReminderPermission, ReminderSnapshot } from '../types/entry';
 import type { EntryTiming } from '../utils/entries';
+import {
+  isAppActive,
+  onAppActiveChange,
+  registerSyncTask,
+  requestSync,
+  subscribeNativeEvent,
+} from '../utils/appActivity';
 
 const snapshot = ref<ReminderSnapshot | null>(null);
 const permission = ref<ReminderPermission | null>(null);
@@ -31,7 +37,9 @@ let permissionRequest = 0;
 let users = 0;
 let timer: ReturnType<typeof setInterval> | undefined;
 let subscribing: Promise<void> | undefined;
-const listeners = new Map<string, UnlistenFn>();
+let stopTask: (() => void) | undefined;
+let stopActive: (() => void) | undefined;
+const listeners = new Map<string, () => void>();
 
 const schedules = computed(
   () => new Map(snapshot.value?.schedules.map(({ entryId, schedule }) => [entryId, schedule])),
@@ -107,18 +115,42 @@ async function refreshSnapshot() {
 }
 
 function subscribe() {
-  subscribing ??= Promise.allSettled(
-    ['entries-changed', 'reminders-changed']
-      .filter((event) => !listeners.has(event))
-      .map(async (event) => {
-        const stop = await listen(event, () => void refreshSnapshot());
-        if (users) listeners.set(event, stop);
-        else stop();
-      }),
-  )
-    .then((results) => {
-      const failed = results.find((result) => result.status === 'rejected');
-      syncError.value = failed ? String(failed.reason) : '';
+  if (listeners.size) return Promise.resolve();
+  subscribing ??= (async () => {
+    const events = [
+      [
+        'entries-changed',
+        () => {
+          // 本地动作在 mutate 结束后已重读快照，忽略同一写入的广播。
+          if (busy.value) return;
+          requestSync('reminders');
+        },
+      ],
+      [
+        'reminders-changed',
+        () => {
+          if (busy.value) return;
+          requestSync('reminders');
+        },
+      ],
+    ] as const;
+    const subscriptions = events.map(([name, handler]) => ({
+      name,
+      ...subscribeNativeEvent(name, handler),
+    }));
+    subscriptions.forEach((subscription) => {
+      if (users) listeners.set(subscription.name, subscription.stop);
+      else subscription.stop();
+    });
+    await Promise.all(subscriptions.map((subscription) => subscription.ready));
+  })()
+    .then(() => {
+      syncError.value = '';
+    })
+    .catch((cause) => {
+      for (const stop of listeners.values()) stop();
+      listeners.clear();
+      syncError.value = String(cause);
     })
     .finally(() => {
       subscribing = undefined;
@@ -144,9 +176,27 @@ async function refreshPermission() {
   }
 }
 
-function refreshOnFocus() {
-  void subscribe().then(refreshSnapshot);
-  if (!permissionBusy.value) void refreshPermission();
+/** 启动、获焦与重新显示共用的一次性同步：订阅、快照与权限并发读取。 */
+async function refreshAll() {
+  await Promise.allSettled([
+    subscribe(),
+    refreshSnapshot(),
+    permissionBusy.value ? Promise.resolve() : refreshPermission(),
+  ]);
+}
+
+function startTimer() {
+  if (timer) return;
+  // 下一个发生时刻可能在暂停或投递不可用期间推进，低频兜底。
+  timer = setInterval(() => {
+    if (isAppActive()) void refreshSnapshot();
+  }, 30_000);
+}
+
+function stopTimer() {
+  if (!timer) return;
+  clearInterval(timer);
+  timer = undefined;
 }
 
 async function changePermission(action: () => Promise<unknown>) {
@@ -197,17 +247,22 @@ function pause(duration: PauseDuration) {
 export function useReminders() {
   onMounted(() => {
     if (users++ !== 0) return;
-    refreshOnFocus();
-    window.addEventListener('focus', refreshOnFocus);
-    // The next occurrence can advance while delivery is paused or unavailable.
-    timer = setInterval(() => void refreshSnapshot(), 30_000);
+    if (isAppActive()) startTimer();
+    stopActive = onAppActiveChange((active) => {
+      if (active) startTimer();
+      else stopTimer();
+    });
+    stopTask = registerSyncTask('reminders', refreshAll);
   });
   onBeforeUnmount(() => {
     if (--users !== 0) return;
     for (const stop of listeners.values()) stop();
     listeners.clear();
-    window.removeEventListener('focus', refreshOnFocus);
-    clearInterval(timer);
+    stopActive?.();
+    stopActive = undefined;
+    stopTimer();
+    stopTask?.();
+    stopTask = undefined;
   });
   return {
     snapshot,

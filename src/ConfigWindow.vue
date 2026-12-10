@@ -1,5 +1,15 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, onBeforeUnmount, ref, watch } from 'vue';
+import {
+  computed,
+  defineAsyncComponent,
+  nextTick,
+  onMounted,
+  onBeforeUnmount,
+  ref,
+  shallowRef,
+  watch,
+  type Component,
+} from 'vue';
 import { useI18n } from 'vue-i18n';
 import { invoke } from '@tauri-apps/api/core';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
@@ -7,22 +17,30 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
 import type { Entry, EntryType, Occurrence } from './types/entry';
 import { createDraft, useEntries } from './composables/useEntries';
 import { useClock } from './composables/useClock';
+import { useStructureClock } from './composables/useStructureClock';
 import { useSettings } from './composables/useSettings';
 import { useReminders } from './composables/useReminders';
-import { featuredEntry, filterEntries, groupForConfig, sortEntries } from './utils/entries';
+import {
+  featuredEntry,
+  filterEntries,
+  groupForConfig,
+  nextStructureBoundary,
+  sortEntries,
+} from './utils/entries';
 import IslandAtmosphere from './components/IslandAtmosphere.vue';
 import FeaturedEntry from './components/FeaturedEntry.vue';
 import EntryRow from './components/EntryRow.vue';
-import TimelineView from './components/TimelineView.vue';
 import ReminderPause from './components/ReminderPause.vue';
-import EntryEditor from './components/EntryEditor.vue';
 import ConfirmDialog from './components/ConfirmDialog.vue';
 import EntryTypeSymbol from './components/EntryTypeSymbol.vue';
 import InterfaceSymbol from './components/InterfaceSymbol.vue';
 import GroupManager from './components/GroupManager.vue';
-import SettingsSection from './components/SettingsSection.vue';
-import AboutSection from './components/AboutSection.vue';
 import appIcon from './assets/app-icon.png';
+
+// 低频模块按需下载：首次进入列表不加载编辑器、设置、备份与时线代码。
+const TimelineView = defineAsyncComponent(() => import('./components/TimelineView.vue'));
+const SettingsSection = defineAsyncComponent(() => import('./components/SettingsSection.vue'));
+const AboutSection = defineAsyncComponent(() => import('./components/AboutSection.vue'));
 
 const { t, locale } = useI18n();
 const overlayTitlebar = new URLSearchParams(window.location.search).get('titlebar') === 'overlay';
@@ -68,7 +86,24 @@ const editingNearIsle = ref(false);
 const snapshot = ref('');
 const nearIsleSnapshot = ref(false);
 const isNew = ref(false);
-const editor = ref<InstanceType<typeof EntryEditor>>();
+const EntryEditor = shallowRef<Component>();
+let editorLoad: Promise<void> | undefined;
+function loadEditor() {
+  if (!editorLoad) {
+    editorLoad = import('./components/EntryEditor.vue')
+      .then((module) => {
+        EntryEditor.value = module.default;
+      })
+      .catch((cause) => {
+        editing.value = null;
+        actionError.value = String(cause);
+      })
+      .finally(() => {
+        editorLoad = undefined;
+      });
+  }
+  return editorLoad;
+}
 const mainContent = ref<HTMLElement>();
 const completedHeading = ref<HTMLElement>();
 const dirty = computed(
@@ -88,6 +123,10 @@ const pendingDialog = ref<{
 } | null>(null);
 const unarchived = computed(() => entries.value.filter((entry) => !entry.archived));
 const active = computed(() => unarchived.value.filter((entry) => !isCompleted(entry)));
+const { structureNow, refresh: refreshStructure } = useStructureClock(now, () =>
+  nextStructureBoundary(active.value, now.value, timingFor),
+);
+watch(active, refreshStructure, { flush: 'post' });
 const completed = computed(() => {
   const byId = new Map(unarchived.value.map((entry) => [entry.id, entry]));
   return (reminders.value?.reminderState.occurrences ?? [])
@@ -108,16 +147,26 @@ const nearIsleReplacement = computed(() =>
     ? nearIsleEntry.value.name
     : undefined,
 );
-const counts = computed(() => ({
-  now: active.value.length,
-  countdown: active.value.filter((e) => e.entryType === 'countdown').length,
-  elapsed: active.value.filter((e) => e.entryType === 'elapsed').length,
-  reminder: active.value.filter((e) => e.entryType === 'reminder').length,
-  completed: completed.value.length,
-  archive: entries.value.length - unarchived.value.length,
-}));
+const counts = computed(() => {
+  let countdown = 0;
+  let elapsed = 0;
+  let reminder = 0;
+  for (const entry of active.value) {
+    if (entry.entryType === 'countdown') countdown++;
+    else if (entry.entryType === 'elapsed') elapsed++;
+    else reminder++;
+  }
+  return {
+    now: active.value.length,
+    countdown,
+    elapsed,
+    reminder,
+    completed: completed.value.length,
+    archive: entries.value.length - unarchived.value.length,
+  };
+});
 const today = computed(() =>
-  new Date(now.value).toLocaleDateString(locale.value, {
+  new Date(structureNow.value).toLocaleDateString(locale.value, {
     month: 'long',
     day: 'numeric',
     weekday: 'long',
@@ -165,8 +214,8 @@ const featured = computed(() =>
 const groups = computed(() => {
   const list = filtered.value.filter((e) => e.id !== featured.value?.id);
   if (search.value.trim() || nav.value === 'archive' || manual.value)
-    return [{ key: 'all', items: sortEntries(list, now.value, timingFor) }];
-  return groupForConfig(list, now.value, timingFor);
+    return [{ key: 'all', items: sortEntries(list, structureNow.value, timingFor) }];
+  return groupForConfig(list, structureNow.value, timingFor);
 });
 
 function focusEntry(id?: string) {
@@ -275,6 +324,7 @@ function selectGroup(id: string | null) {
 }
 function beginEdit(entry?: Entry) {
   if (entry && editing.value?.id === entry.id) return;
+  void loadEditor();
   leave(() => {
     if (!isList.value || nav.value === 'archive') nav.value = 'now';
     isNew.value = !entry;
@@ -462,7 +512,8 @@ function keydown(event: KeyboardEvent) {
   }
   if ((event.metaKey || event.ctrlKey) && event.key === 'Enter' && editing.value) {
     event.preventDefault();
-    editor.value?.submit();
+    // 编辑器为按需加载组件，直接提交当前表单，避免依赖异步组件 ref。
+    document.querySelector<HTMLFormElement>('form.editor')?.requestSubmit();
   }
 }
 
@@ -659,10 +710,10 @@ onBeforeUnmount(() => {
           </button>
         </div>
       </header>
-      <EntryEditor
-        v-if="editing"
+      <component
+        :is="EntryEditor"
+        v-if="editing && EntryEditor"
         :key="editing.id"
-        ref="editor"
         v-model="editing"
         v-model:near-isle="editingNearIsle"
         :is-new="isNew"
@@ -675,6 +726,7 @@ onBeforeUnmount(() => {
         @save="save"
         @cancel="cancelEdit"
       />
+      <p v-else-if="editing" class="empty" role="status">{{ t('common.loading') }}</p>
       <template v-else-if="isList">
         <div v-if="!orderDraft" class="list-toolbar">
           <label class="search"

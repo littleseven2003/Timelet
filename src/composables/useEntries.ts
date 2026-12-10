@@ -1,5 +1,4 @@
 import { computed, onMounted, onBeforeUnmount, ref } from 'vue';
-import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import type { Entry, EntryGroup } from '../types/entry';
 import {
   createEntryGroup,
@@ -11,6 +10,7 @@ import {
   saveEntry,
   setNearIsleEntry,
 } from '../api/entries';
+import { registerSyncTask, requestSync, subscribeNativeEvent } from '../utils/appActivity';
 
 const entries = ref<Entry[]>([]);
 const entryGroups = ref<EntryGroup[]>([]);
@@ -24,7 +24,8 @@ const busy = ref(false);
 let request = 0;
 let users = 0;
 let listening: Promise<void> | undefined;
-let unlisten: UnlistenFn | undefined;
+let stopChange: (() => void) | undefined;
+let stopTask: (() => void) | undefined;
 
 async function reload() {
   const version = ++request;
@@ -44,18 +45,22 @@ async function reload() {
   }
 }
 
-async function ensureChangeListener() {
-  if (unlisten) return;
+function ensureChangeListener() {
+  if (stopChange) return Promise.resolve();
   if (listening) return listening;
-  listening = listen('entries-changed', () => {
-    void reload();
-  })
-    .then((stop) => {
+  const subscription = subscribeNativeEvent('entries-changed', () => {
+    // 本地写入会由 mutate 在命令返回后统一重读，避免事件与调用方同时刷新。
+    if (busy.value) return;
+    requestSync('entries');
+  });
+  stopChange = subscription.stop;
+  listening = subscription.ready
+    .then(() => {
       syncError.value = '';
-      if (users) unlisten = stop;
-      else stop();
     })
     .catch((cause) => {
+      stopChange?.();
+      stopChange = undefined;
       syncError.value = String(cause);
     })
     .finally(() => {
@@ -84,17 +89,15 @@ async function mutate(action: () => Promise<void>) {
 
 export function useEntries() {
   onMounted(() => {
-    if (users++ === 0) {
-      void retry();
-      window.addEventListener('focus', retry);
-    }
+    if (users++ !== 0) return;
+    stopTask = registerSyncTask('entries', retry);
   });
   onBeforeUnmount(() => {
-    if (--users === 0) {
-      unlisten?.();
-      unlisten = undefined;
-      window.removeEventListener('focus', retry);
-    }
+    if (--users !== 0) return;
+    stopChange?.();
+    stopChange = undefined;
+    stopTask?.();
+    stopTask = undefined;
   });
   const upsert = (
     entry: Entry,

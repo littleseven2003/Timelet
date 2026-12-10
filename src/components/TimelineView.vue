@@ -3,14 +3,18 @@ import { computed } from 'vue';
 import { useI18n } from 'vue-i18n';
 import type { Entry } from '../types/entry';
 import { useReminders } from '../composables/useReminders';
+import { useStructureClock } from '../composables/useStructureClock';
 import { parseLocalDate, timelineGroups, timelineProgress } from '../utils/entries';
 
 const props = defineProps<{ entries: Entry[]; now: number }>();
 const { t, locale } = useI18n();
 const { timingFor, schedules } = useReminders();
+const now = computed(() => props.now);
+const { structureNow } = useStructureClock(now);
 
+const layout = computed(() => timelineGroups(props.entries, structureNow.value, timingFor));
 const sections = computed(() => {
-  const { days, elapsed } = timelineGroups(props.entries, props.now, timingFor);
+  const { days, elapsed } = layout.value;
   const groups = elapsed.length ? [...days, { date: null, today: false, items: elapsed }] : days;
   return groups.map((group) => ({
     ...group,
