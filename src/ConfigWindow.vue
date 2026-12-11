@@ -1332,7 +1332,6 @@ nav {
 .titlebar-drag {
   position: relative;
   user-select: none;
-  border-bottom: 1px solid var(--ts-line);
 }
 .titlebar-drag--sidebar {
   background: var(--ts-rail);
