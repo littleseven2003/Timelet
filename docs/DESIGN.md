@@ -686,16 +686,16 @@ Windows 主窗口创建约定（2026-09-08）：托盘菜单、快捷面板和�
 
 共用配置为 `src-tauri/tauri.conf.json`，平台配置由同目录的 `tauri.macos.conf.json`、`tauri.windows.conf.json` 自动合并。不混用两端系统图标资源，不改变应用标识或本地数据位置。
 
-| 平台          | 当前打包目标                                            | 安装与运行约定                                                                                                            |
-| ------------- | ------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
-| macOS         | 本机构架的 Release APP + DMG；首批在 Apple Silicon 构建 | 最低系统声明 12.0；系统分层图标与 ICNS 回退均保留。最低版本声明不等于已在 macOS 12 实测，Intel/Universal 包须另行构建验证 |
-| Windows 10/11 | x64 Release NSIS User 版与 System 版                    | 简体中文安装界面，沿用现有 ICO；缺少 WebView2 时联网下载引导程序并安装，不能承诺离线首次安装可用                          |
+| 平台          | 当前打包目标                                            | 安装与运行约定                                                                                                                       |
+| ------------- | ------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| macOS         | 本机构架的 Release APP + DMG；首批在 Apple Silicon 构建 | 最低系统声明 12.0；系统分层图标与 ICNS 回退均保留。最低版本声明不等于已在 macOS 12 实测，Intel/Universal 包须另行构建验证            |
+| Windows 10/11 | x64 / arm64 Release NSIS 单安装包                       | 简体中文安装界面，沿用现有 ICO；`installMode: "both"` 可选安装范围，缺少 WebView2 时联网下载引导程序并安装，不能承诺离线首次安装可用 |
 
-Windows **User 版**使用 `currentUser`，默认写入 `%LOCALAPPDATA%\Timelet` 且不请求管理员权限；**System 版**使用 `perMachine`，自动请求 UAC 并默认写入 `%ProgramFiles%\Timelet`，供整机范围安装或设备策略要求提升权限时使用。普通环境优先提供 User 版。用户应在后续更新中保持安装范围一致；需要切换时先卸载原范围，卸载时不选择删除应用数据，再安装另一范围。
+Windows 采用单包 NSIS 向导（`installMode: "both"`），安装时可由用户选择仅当前用户（默认写入 `%LOCALAPPDATA%\Timelet` 且不请求管理员权限）或所有用户（自动请求 UAC 并默认写入 `%ProgramFiles%\Timelet`）。普通环境推荐当前用户安装。用户应在后续更新中保持安装范围一致；需要切换时先卸载原范围，卸载时不选择删除应用数据，再按新范围安装。安装包命名统一遵循 `Timelet-<version>-<os>-<arch>[-setup].<ext>`（如 `Timelet-0.1.0-macos-arm64.dmg`、`Timelet-0.1.0-windows-x64-setup.exe`）。
 
-两类 Windows 包均沿用 Tauri NSIS 的运行进程检查。安装、更新或卸载前若检测到 Timelet 正在运行，安装程序提示用户并在获得同意后结束进程，再替换或删除文件。项目不复制上游完整安装模板，不额外维护重复的进程结束逻辑。
+Windows 包沿用 Tauri NSIS 的运行进程检查。安装、更新或卸载前若检测到 Timelet 正在运行，安装程序提示用户并在获得同意后结束进程，再替换或删除文件。项目不复制上游完整安装模板，不额外维护重复的进程结束逻辑。
 
-`pnpm bundle:mac` 在 macOS 执行；`pnpm bundle:windows` 与 `pnpm bundle:windows:system` 在配置好 MSVC 的 Windows 执行。构建使用已提交的 Cargo 锁文件，前端依赖安装使用 `pnpm install --frozen-lockfile`。不因命令存在而宣称目标平台已验证。
+`pnpm bundle:mac` 在 macOS 执行；`pnpm bundle:windows` 在配置好 MSVC 的 Windows 执行（均经 `scripts/bundle-desktop.mjs` 统一重命名输出）。构建使用已提交的 Cargo 锁文件，前端依赖安装使用 `pnpm install --frozen-lockfile`。不因命令存在而宣称目标平台已验证。
 
 本批不配置 Developer ID/Windows 发布证书或公证服务；macOS 二进制可能含本地运行所需的临时签名，不视为已完成分发签名。安装包用于验证，不创建 Release 或发布标签。远程工作流仅授予源码读取权限，不自动合并。Windows 安装、任务栏显隐、自启、托盘与数据重启保留到后续 Windows 阶段，在真实系统环境中验收；M3 剩余待办不随打包自动通过。
 

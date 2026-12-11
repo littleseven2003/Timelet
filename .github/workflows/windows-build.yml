@@ -5,6 +5,7 @@ on:
     branches: [main, 'feat/**', 'fix/**']
     paths:
       - .github/workflows/windows-build.yml
+      - scripts/**
       - src/**
       - src-tauri/**
       - public/**
@@ -26,7 +27,7 @@ jobs:
   build:
     # Windows 适配移至后续阶段，恢复时再启用此作业。
     if: ${{ false }}
-    name: 检查并构建双 NSIS 安装包
+    name: 检查并构建 Windows NSIS 安装包
     runs-on: windows-2022
     timeout-minutes: 45
     defaults:
@@ -91,59 +92,29 @@ jobs:
         working-directory: src-tauri
         run: cargo clippy --locked --all-targets -- -D warnings
 
-      - name: 构建 User 安装包
+      - name: 构建 Windows 安装包
         run: pnpm bundle:windows
 
-      - name: 暂存 User 安装包
+      - name: 暂存安装包与校验和
         run: |
           $bundlePath = 'src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis'
           $outputPath = 'src-tauri/target/windows-installers'
           $version = (Get-Content -LiteralPath 'src-tauri/tauri.conf.json' -Raw | ConvertFrom-Json).version
-          $installers = @(Get-ChildItem -Path $bundlePath -Filter '*.exe' -File)
-          if ($installers.Count -ne 1) { throw "User 安装包数量异常：$($installers.Count)" }
+          $installerName = "Timelet-$version-windows-x64-setup.exe"
+          $installerPath = Join-Path $bundlePath $installerName
+          if (-not (Test-Path -LiteralPath $installerPath)) { throw "未找到预期安装包：$installerPath" }
           New-Item -ItemType Directory -Path $outputPath -Force | Out-Null
-          Move-Item -LiteralPath $installers[0].FullName -Destination "$outputPath/Timelet_${version}_x64-user-setup.exe"
+          Move-Item -LiteralPath $installerPath -Destination (Join-Path $outputPath $installerName)
+          $hash = (Get-FileHash -LiteralPath (Join-Path $outputPath $installerName) -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  $installerName" | Set-Content -LiteralPath "$outputPath/SHA256SUMS.txt" -Encoding utf8
+          Get-Content -LiteralPath "$outputPath/SHA256SUMS.txt"
 
-      - name: 构建 System 安装包
-        run: pnpm bundle:windows:system
-
-      - name: 暂存 System 安装包
-        run: |
-          $bundlePath = 'src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis'
-          $outputPath = 'src-tauri/target/windows-installers'
-          $version = (Get-Content -LiteralPath 'src-tauri/tauri.conf.json' -Raw | ConvertFrom-Json).version
-          $installers = @(Get-ChildItem -Path $bundlePath -Filter '*.exe' -File)
-          if ($installers.Count -ne 1) { throw "System 安装包数量异常：$($installers.Count)" }
-          Move-Item -LiteralPath $installers[0].FullName -Destination "$outputPath/Timelet_${version}_x64-system-setup.exe"
-
-      - name: 生成安装包校验和
-        run: |
-          $bundlePath = 'src-tauri/target/windows-installers'
-          $installers = @(Get-ChildItem -Path $bundlePath -Filter '*.exe' -File)
-          if ($installers.Count -ne 2) { throw "最终安装包数量异常：$($installers.Count)" }
-          $checksums = $installers | ForEach-Object {
-            $hash = (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
-            "$hash  $($_.Name)"
-          }
-          $checksums | Set-Content -LiteralPath "$bundlePath/SHA256SUMS.txt" -Encoding utf8
-          $checksums
-
-      - name: 保存 User 版（7 天）
+      - name: 保存 Windows 产物（7 天）
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: Timelet-windows-x64-user-${{ github.sha }}
+          name: Timelet-windows-x64-${{ github.sha }}
           path: |
-            src-tauri/target/windows-installers/*-user-setup.exe
-            src-tauri/target/windows-installers/SHA256SUMS.txt
-          retention-days: 7
-          if-no-files-found: error
-
-      - name: 保存 System 版（7 天）
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-        with:
-          name: Timelet-windows-x64-system-${{ github.sha }}
-          path: |
-            src-tauri/target/windows-installers/*-system-setup.exe
+            src-tauri/target/windows-installers/*.exe
             src-tauri/target/windows-installers/SHA256SUMS.txt
           retention-days: 7
           if-no-files-found: error
@@ -196,13 +167,14 @@ jobs:
 
       - name: 归档应用并校验
         run: |
+          version=$(node -e "console.log(JSON.parse(require('fs').readFileSync('src-tauri/tauri.conf.json','utf8')).version)")
           outputPath=src-tauri/target/macos-installers
           mkdir -p "$outputPath"
-          tar -czf "$outputPath/Timelet_macos_arm64.app.tar.gz" -C src-tauri/target/release/bundle/macos Timelet.app
-          images=(src-tauri/target/release/bundle/dmg/*.dmg)
-          test "${#images[@]}" -eq 1
-          hdiutil verify "${images[0]}"
-          cp "${images[0]}" "$outputPath/"
+          tar -czf "$outputPath/Timelet-${version}-macos-arm64.app.tar.gz" -C src-tauri/target/release/bundle/macos Timelet.app
+          dmgPath="src-tauri/target/release/bundle/dmg/Timelet-${version}-macos-arm64.dmg"
+          test -f "$dmgPath"
+          hdiutil verify "$dmgPath"
+          cp "$dmgPath" "$outputPath/"
           cd "$outputPath"
           shasum -a 256 *.dmg *.tar.gz > SHA256SUMS.txt
 
