@@ -249,7 +249,14 @@ impl Document for Store {
                 return Err("条目标识为空或重复".into());
             }
             let timing_valid = match entry.entry_type.as_str() {
-                "countdown" => entry.repeat.as_ref().is_none_or(|_| entry.time.is_some()),
+                // 纯日期倒数日仅支持周/月/年重复；每天与工作日需配合具体时刻使用
+                "countdown" => match (entry.time.as_ref(), entry.repeat.as_deref()) {
+                    (Some(_), _) | (None, None) => true,
+                    (None, Some(repeat)) => matches!(
+                        RepeatKind::parse(repeat),
+                        Some(RepeatKind::Weekly | RepeatKind::Monthly | RepeatKind::Yearly)
+                    ),
+                },
                 "elapsed" => entry.repeat.is_none(),
                 // 提醒必须有日期与时刻；repeat 缺失表示单次
                 "reminder" => entry
@@ -1956,6 +1963,24 @@ mod tests {
         let unknown: Store =
             serde_json::from_str(&json.replace("\"daily\"", "\"unknown\"")).unwrap();
         assert!(unknown.validate().is_err());
+
+        let workday_without_time: Store = serde_json::from_str(
+            &json
+                .replace(",\"time\":\"17:00\"", "")
+                .replace("\"daily\"", "\"workday\""),
+        )
+        .unwrap();
+        assert!(workday_without_time.validate().is_err());
+
+        for rule in ["weekly", "monthly", "yearly"] {
+            let date_only: Store = serde_json::from_str(
+                &json
+                    .replace(",\"time\":\"17:00\"", "")
+                    .replace("\"daily\"", &format!("\"{rule}\"")),
+            )
+            .unwrap();
+            assert!(date_only.validate().is_ok(), "rule {rule} should validate");
+        }
     }
 
     #[test]

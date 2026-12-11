@@ -401,7 +401,15 @@ pub(crate) fn calculate_schedule<Tz: TimeZone>(
     let time = match (entry.entry_type.as_str(), entry.time.as_deref()) {
         ("countdown" | "reminder", Some(value)) => parse_entry_time(value)?,
         ("elapsed", Some(value)) if repeat.is_none() => parse_entry_time(value)?,
-        ("elapsed" | "countdown", None) if repeat.is_none() => default_reminder_time()?,
+        ("countdown", None)
+            if matches!(
+                repeat,
+                None | Some(RepeatKind::Weekly | RepeatKind::Monthly | RepeatKind::Yearly)
+            ) =>
+        {
+            default_reminder_time()?
+        }
+        ("elapsed", None) if repeat.is_none() => default_reminder_time()?,
         _ => return None,
     };
 
@@ -919,6 +927,12 @@ mod tests {
             instant("2026-07-01T16:00:00Z")
         );
         assert_eq!(planned_at(&schedule, true), instant("2026-07-02T16:00:00Z"));
+
+        let date_only_yearly = reminder_entry("countdown", "2026-07-01", None, Some("yearly"));
+        let schedule =
+            calculate_schedule(&date_only_yearly, instant("2026-07-01T08:00:00Z"), &zone).unwrap();
+        assert_eq!(local_date_of(&schedule, false), date(2026, 7, 1));
+        assert_eq!(local_date_of(&schedule, true), date(2027, 7, 1));
     }
 
     #[test]

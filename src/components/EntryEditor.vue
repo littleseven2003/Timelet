@@ -207,16 +207,21 @@ const types = computed(() => [
 const units = computed(() =>
   ['day', 'week', 'month', 'year'].map((value) => ({ value, label: t(`config.unit.${value}`) })),
 );
-const repeats = computed(() =>
-  ['none', 'daily', 'workday', 'weekly', 'monthly', 'yearly'].map((value) => ({
+const repeats = computed(() => {
+  // 纯日期倒数日仅开放周/月/年，避免“每天/工作日”无时刻时永远显示今天
+  const values =
+    draft.value.entryType === 'countdown' && !draft.value.time
+      ? ['none', 'weekly', 'monthly', 'yearly']
+      : ['none', 'daily', 'workday', 'weekly', 'monthly', 'yearly'];
+  return values.map((value) => ({
     value,
     label: t(`config.repeat.${value}`),
-  })),
-);
+  }));
+});
 const dateLabel = computed(() => {
   if (draft.value.entryType === 'elapsed') return t('config.startDate');
   if (draft.value.entryType === 'reminder') return t('reminder.dateAndTime');
-  return t(draft.value.time && draft.value.repeat ? 'config.firstDate' : 'config.targetDate');
+  return t(draft.value.repeat ? 'config.firstDate' : 'config.targetDate');
 });
 const canSave = computed(() => !!draft.value.name.trim() && validSchedule.value);
 
@@ -311,7 +316,9 @@ function changeType(type: string) {
 }
 function toggleTime(enabled: boolean) {
   draft.value.time = enabled ? '09:00' : undefined;
-  if (!enabled) draft.value.repeat = undefined;
+  if (!enabled && (draft.value.repeat === 'daily' || draft.value.repeat === 'workday')) {
+    draft.value.repeat = undefined;
+  }
   if (enabled) calendarOpen.value = true;
 }
 function chooseDate(date: string) {
@@ -336,7 +343,10 @@ function submit() {
     ...draft.value,
     name: draft.value.name.trim(),
     repeat:
-      draft.value.entryType !== 'elapsed' && draft.value.time ? draft.value.repeat : undefined,
+      draft.value.entryType !== 'elapsed' &&
+      (draft.value.time || (draft.value.repeat !== 'daily' && draft.value.repeat !== 'workday'))
+        ? draft.value.repeat
+        : undefined,
     notification:
       draft.value.notification && renewRule.value
         ? { ...draft.value.notification, ...newNotificationRule() }
@@ -428,7 +438,7 @@ defineExpose({ submit: () => form.value?.requestSubmit() });
         /></label>
         <small v-if="scheduleIssue" class="field-hint">{{ scheduleIssue }}</small>
       </div>
-      <div v-if="draft.time && draft.entryType !== 'elapsed'" class="field frequency-field">
+      <div v-if="draft.entryType !== 'elapsed'" class="field frequency-field">
         <label for="entry-repeat">{{ t('config.fieldRepeat') }}</label>
         <select
           id="entry-repeat"
