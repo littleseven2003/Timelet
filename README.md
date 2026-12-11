@@ -34,19 +34,18 @@ pnpm test          # 前端逻辑回归
 
 macOS 需 Xcode Command Line Tools；Windows 需 MSVC C++ 构建工具、Windows SDK、Rust MSVC 工具链与 WebView2。依赖需事先安装，不通过本项目脚本修改系统环境。跨平台检出后，先运行对应的 Tauri 开发或构建命令，使其同步当前平台的 Cargo 特性，再单独运行 Cargo 测试与 Clippy；直接使用另一平台留下的清单可能触发特性一致性错误。
 
-| 执行环境 | 命令                         | 产物                                                                          |
-| -------- | ---------------------------- | ----------------------------------------------------------------------------- |
-| macOS    | `pnpm bundle:mac`            | `src-tauri/target/release/bundle/macos/Timelet.app` 与 `bundle/dmg/` 下的 DMG |
-| Windows  | `pnpm bundle:windows`        | 不需要管理员权限、安装到当前用户目录的 x64 NSIS 安装程序                      |
-| Windows  | `pnpm bundle:windows:system` | 自动请求管理员权限、安装到 `Program Files` 的 x64 NSIS 安装程序               |
+| 执行环境 | 命令                  | 产物                                                                                                 |
+| -------- | --------------------- | ---------------------------------------------------------------------------------------------------- |
+| macOS    | `pnpm bundle:mac`     | `src-tauri/target/release/bundle/macos/Timelet.app` 与 `Timelet-0.1.0-macos-arm64.dmg`（按当前架构） |
+| Windows  | `pnpm bundle:windows` | `Timelet-0.1.0-windows-x64-setup.exe`（NSIS 安装向导可选当前用户或所有用户）                         |
 
-macOS 命令按本机构架构建，当前 Apple Silicon 产物不是 Intel/Universal 包。最低系统声明为 macOS 12.0，仍需对应旧系统实测。打包命令使用 Cargo 锁文件，并明确跳过分发签名；本地运行的临时签名不等于 Developer ID 签名或公证，不能承诺下载到其他设备后可直接通过系统安全检查。
+macOS 命令按本机构架构建，当前 Apple Silicon 产物不是 Intel/Universal 包（可通过 `node scripts/bundle-desktop.mjs macos-x64` 构建 Intel 包）。最低系统声明为 macOS 12.0，仍需对应旧系统实测。打包命令使用 Cargo 锁文件，并明确跳过分发签名；本地运行的临时签名不等于 Developer ID 签名或公证，不能承诺下载到其他设备后可直接通过系统安全检查。
 
-Apple Silicon 本机可运行 `hdiutil verify src-tauri/target/release/bundle/dmg/Timelet_0.1.0_aarch64.dmg` 校验磁盘映像。用户安装、升级、重启、自启和通知权限需在正式分发配置下另行验收。
+Apple Silicon 本机可运行 `hdiutil verify src-tauri/target/release/bundle/dmg/Timelet-0.1.0-macos-arm64.dmg` 校验磁盘映像。用户安装、升级、重启、自启和通知权限需在正式分发配置下另行验收。
 
-Windows 安装界面为简体中文，同时提供 User 版与 System 版。User 版安装到当前用户目录且通常无需提升权限；System 版安装到 `Program Files` 并自动请求 UAC。普通环境优先使用 User 版；若设备策略禁止普通权限写入可执行文件，使用 System 版。两种安装范围应保持一致，切换前先卸载原安装，默认不删除应用数据。安装、更新或卸载时如果 Timelet 正在运行，安装程序会先提示关闭。缺少 WebView2 时需要联网下载并安装运行时；Windows ARM 上的 x64 仿真测试与原生 x64 验收分别记录。
+Windows 安装界面为简体中文，采用单包 NSIS 向导（`installMode: "both"`），安装时可按需选择“仅为当前用户安装”或“为所有用户安装”（选择所有用户时自动请求 UAC）。普通环境推荐安装到当前用户目录；需要切换安装范围时请先卸载原安装，默认不删除应用数据。安装、更新或卸载时如果 Timelet 正在运行，安装程序会先提示关闭。缺少 WebView2 时需要联网下载并安装运行时；Windows ARM 上的 x64 仿真测试与原生 ARM64（`node scripts/bundle-desktop.mjs windows-arm64`）验收分别记录。
 
-“macOS 安装包构建”工作流当前执行 macOS arm64 检查和打包，本地仍可使用 Windows User/System 构建命令。参见 [工作流与触发条件](docs/GIT_WORKFLOW.md#2-分支规范)。
+“macOS 安装包构建”工作流当前执行 macOS arm64 检查和打包，本地仍可使用 Windows 单包构建命令。参见 [工作流与触发条件](docs/GIT_WORKFLOW.md#2-分支规范)。
 
 登录 GitHub 后在 Actions 运行详情核对提交号及结果，从 Artifacts 下载 `Timelet-macos-arm64-…`。下载项包含 DMG、保留权限的 APP 归档及 `SHA256SUMS.txt`，保留 7 天。产物用于验证，正式安装包、发布签名与完整桌面验收仍待完成。
 
