@@ -526,3 +526,32 @@ test('时线无有效区间时省略进度，过期的调度结果不能充当�
   assert.equal(u.timelineProgress(elapsed, now, undefined, scheduled('2026-09-07T09:00')), null);
   assert.equal(u.timelineProgress({ ...elapsed, date: '2026-09-08' }, now, undefined, next), null);
 });
+
+test('纯日期倒数日支持周/月/年重复，当天保持命中、次日零点滚存到下一周期', () => {
+  const birthday = entry({
+    date: '2025-05-20',
+    repeat: 'yearly',
+    displayUnit: 'month',
+    createdAt: '2025-01-01T00:00:00Z',
+  });
+  const onBirthday = new Date('2026-05-20T23:30');
+  assert.equal(u.effectiveDateIso(birthday, onBirthday.getTime()), '2026-05-20');
+  assert.equal(u.entryDays(birthday, u.startOfToday(onBirthday.getTime())), 0);
+  assert.equal(u.isExpiredCountdown(birthday, onBirthday.getTime()), false);
+  assert.deepEqual(u.entryDisplayValue(birthday, onBirthday.getTime()), {
+    value: 0,
+    unit: 'month',
+  });
+
+  const nextDay = new Date('2026-05-21T00:05');
+  assert.equal(u.effectiveDateIso(birthday, nextDay.getTime()), '2027-05-20');
+  assert.equal(u.entryDays(birthday, u.startOfToday(nextDay.getTime())), 364);
+  assert.equal(u.isExpiredCountdown(birthday, nextDay.getTime()), false);
+  assert.deepEqual(u.entryDisplayValue(birthday, nextDay.getTime()), {
+    value: 11,
+    unit: 'month',
+  });
+  const progress = u.entryProgress(birthday, nextDay.getTime());
+  assert.equal(progress.end, '2027-05-20');
+  assert.equal(progress.days, 364);
+});

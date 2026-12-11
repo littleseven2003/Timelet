@@ -81,7 +81,9 @@ export function entryDeadline(entry: Entry): Date {
 // 这样短月截断及夏令时顺延都不会改变下一次发生的锚点。
 function repeatOccurrence(entry: Entry, threshold: number, direction: 1 | -1): Date | undefined {
   const [year, month, day] = entry.date.split('-').map(Number) as [number, number, number];
-  const [hour, minute] = entry.time!.split(':').map(Number) as [number, number];
+  const [hour, minute] = entry.time
+    ? (entry.time.split(':').map(Number) as [number, number])
+    : [0, 0];
   const anchor = new Date(0);
   anchor.setUTCFullYear(year, month - 1, day);
   const anchorDay = anchor.getTime() / DAY;
@@ -119,8 +121,10 @@ export function effectiveDeadline(entry: Entry, nowMs: number, timing?: EntryTim
     }
   }
   const anchor = entryDeadline(entry);
-  if (entry.entryType === 'elapsed' || !entry.time || !entry.repeat) return anchor;
-  return repeatOccurrence(entry, nowMs, 1) ?? anchor;
+  if (entry.entryType === 'elapsed' || !entry.repeat) return anchor;
+  // 纯日期重复条目当天内保持命中，次日零点后才滚存到下一周期。
+  const threshold = entry.time ? nowMs : startOfToday(nowMs).getTime();
+  return repeatOccurrence(entry, threshold, 1) ?? anchor;
 }
 
 export function effectiveDateIso(entry: Entry, nowMs = Date.now(), timing?: EntryTiming): string {
@@ -133,7 +137,11 @@ export function effectiveTime(entry: Entry, nowMs: number, timing?: EntryTiming)
 }
 
 export function entryDays(entry: Entry, today = startOfToday()): number {
-  const days = daysBetween(today, entry.date);
+  const targetDate =
+    entry.repeat && entry.entryType !== 'elapsed'
+      ? effectiveDateIso(entry, today.getTime())
+      : entry.date;
+  const days = daysBetween(today, targetDate);
   return entry.entryType === 'elapsed' ? -days : days;
 }
 
@@ -150,8 +158,12 @@ export function entryUnitValue(entry: Entry, unit: DisplayUnit, nowMs = Date.now
   const days = entryDays(entry, today);
   if (unit === 'day') return days;
   if (unit === 'week') return Math.trunc(days / 7);
+  const targetDate =
+    entry.repeat && entry.entryType !== 'elapsed'
+      ? effectiveDateIso(entry, today.getTime())
+      : entry.date;
   const months =
-    calendarMonthsBetween(today, parseLocalDate(entry.date)) *
+    calendarMonthsBetween(today, parseLocalDate(targetDate)) *
     (entry.entryType === 'elapsed' ? -1 : 1);
   return (unit === 'month' ? months : Math.trunc(months / 12)) || 0;
 }
@@ -171,11 +183,9 @@ export function isExpiredCountdown(
   timing?: EntryTiming,
 ): boolean {
   if (timing?.pending) return false;
-  if (
-    (entry.entryType !== 'countdown' && entry.entryType !== 'reminder') ||
-    (entry.time && entry.repeat)
-  )
+  if ((entry.entryType !== 'countdown' && entry.entryType !== 'reminder') || entry.repeat) {
     return false;
+  }
   return entry.time
     ? entryDeadline(entry).getTime() < nowMs
     : addDays(entryDeadline(entry), 1).getTime() <= nowMs;
@@ -480,7 +490,7 @@ function countdownProgress(entry: Entry, nowMs: number, timing?: EntryTiming) {
   if (!Number.isFinite(created.getTime()) || !isValidDate(entry.date)) return null;
   const end = entry.repeat ? effectiveDeadline(entry, nowMs, timing) : entryDeadline(entry);
   const start = entry.repeat ? repeatCycleStart(entry, end, created) : created;
-  const span = entry.time ? end.getTime() - start.getTime() : daysBetween(start, entry.date);
+  const span = entry.time ? end.getTime() - start.getTime() : daysBetween(start, dateIso(end));
   const passed = entry.time ? nowMs - start.getTime() : ordinal(new Date(nowMs)) - ordinal(start);
   if (!Number.isFinite(span) || span <= 0) return null;
   return {
