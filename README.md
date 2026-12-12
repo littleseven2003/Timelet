@@ -13,6 +13,8 @@
 
 设置还可调整面板条目数量、切换浅色或深色主题、开启自启，以及隐藏 Dock 图标并保留菜单栏入口。
 
+在「设置 → 更新与通道」可以检查更新、切换正式版或测试版，以及选择自动测速、GitHub 官方或内置加速源。自动检查默认开启，打开主窗口后会在后台运行。发现更新时，可以查看说明、跳过该版本，或下载并在验签后重启安装。
+
 数据保存在本机，无需账号。存储版本 2 或 3 的文件通过校验后迁移至版本 4，并保留原始文件的独立迁移备份。界面目前使用中文，关于页文案同步维护中英文资源。
 
 > 当前开发版本为 `0.1.0`。P3 与 P4-1（备份恢复）、P4-2（条目模板）已合入 `main`。本轮发布准备覆盖 macOS Apple Silicon 的本地工程检查及安装包校验。公网发布、付费签名及公证、Windows 恢复后的实机验收均由维护者另行安排。详见[设计文档](docs/DESIGN.md)、[演进计划](docs/EVOLUTION_PLAN.md)和[验收记录](docs/VALIDATION.md)。
@@ -24,7 +26,6 @@
 ```bash
 pnpm install --frozen-lockfile # 按锁文件安装前端依赖
 pnpm tauri dev      # 本地开发调试
-pnpm tauri build    # 构建当前平台安装包
 pnpm check:desktop # 同步当前平台特性并验证桌面调试编译（不打包）
 pnpm lint           # 前端代码检查
 pnpm test          # 前端逻辑回归
@@ -48,6 +49,14 @@ Windows 安装界面为简体中文，采用单包 NSIS 向导（`installMode: "
 “macOS 安装包构建”工作流当前执行 macOS arm64 检查和打包，本地仍可使用 Windows 单包构建命令。参见 [工作流与触发条件](docs/GIT_WORKFLOW.md#2-分支规范)。
 
 登录 GitHub 后在 Actions 运行详情核对提交号及结果，从 Artifacts 下载 `Timelet-macos-arm64-…`。下载项包含 DMG、保留权限的 APP 归档及 `SHA256SUMS.txt`，保留 7 天。产物用于验证，正式安装包、发布签名与完整桌面验收仍待完成。
+
+## 发布更新
+
+发版前将与仓库内置公钥配对的私钥内容配置到 GitHub Actions 的 `TAURI_SIGNING_PRIVATE_KEY`。本地私钥保存在 `~/.tauri/timelet-updater.key`，文件权限为 `0600`，使用空口令。保留安全备份。若使用带口令的签名私钥，同时配置 `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`。
+
+推送 `v<版本>` 标签触发 [Signed desktop release](.github/workflows/release.yml)。CI 在构建时使用该版本，例如 `v0.2.0` 或 `v0.2.0-beta.1`。工作流验证 macOS 和 Windows 四个平台的更新包签名，将安装包、签名、通道清单和 `SHA256SUMS.txt` 一起发布。测试版使用 `updater-beta` Release 上的 `beta.json`，该 Release 需要允许替换资产。正式版使用 GitHub Latest 上的 `latest.json`。
+
+更新包的 Minisign 签名用于应用内验签。macOS 工作流使用临时系统签名。面向公众分发前仍需按目标平台验证 Developer ID、公证及 Windows 安装权限。
 
 ## 许可证
 
