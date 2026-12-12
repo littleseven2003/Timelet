@@ -48,10 +48,15 @@ const trayEntryId = computed(() => {
   return display.mode === 'specific' ? display.entryId : '';
 });
 
-function changeTrayMode(event: Event) {
-  const select = event.target as HTMLSelectElement;
-  const mode = select.value;
-  select.value = trayMode.value;
+const trayModes = computed(() =>
+  ['icon', 'recent', 'specific'].map((value) => ({
+    value,
+    label: t(`settings.tray.${value}`),
+    disabled: value === 'specific' && !canChooseEntry.value,
+  })),
+);
+
+function changeTrayMode(mode: string) {
   choosingEntry.value = mode === 'specific';
   if (mode === 'icon' || mode === 'recent') void save({ trayDisplay: { mode } });
 }
@@ -267,27 +272,19 @@ function confirmImport() {
       <legend>{{ t('settings.tray.group') }}</legend>
       <div class="settings-row">
         <span>
-          <label for="tray-mode"
-            ><strong>{{ t('settings.tray.mode') }}</strong></label
-          >
+          <strong id="tray-mode-label">{{ t('settings.tray.mode') }}</strong>
           <small id="tray-platform">{{ t(`settings.tray.platform.${trayPlatform}`) }}</small>
           <small v-if="settings.trayFallback" role="status">
             {{ t(`settings.tray.fallback.${settings.trayFallback}`) }}
           </small>
         </span>
-        <select
-          id="tray-mode"
-          class="text-input tray-select"
+        <SegmentedControl
+          :model-value="trayMode"
+          :options="trayModes"
+          aria-labelledby="tray-mode-label"
           aria-describedby="tray-platform"
-          :value="trayMode"
-          @change="changeTrayMode"
-        >
-          <option value="icon">{{ t('settings.tray.icon') }}</option>
-          <option value="recent">{{ t('settings.tray.recent') }}</option>
-          <option value="specific" :disabled="!canChooseEntry">
-            {{ t('settings.tray.specific') }}
-          </option>
-        </select>
+          @update:model-value="changeTrayMode"
+        />
       </div>
       <div v-if="trayMode === 'specific'" class="settings-row">
         <span>
@@ -295,18 +292,29 @@ function confirmImport() {
             ><strong>{{ t('settings.tray.entry') }}</strong></label
           >
         </span>
-        <select
-          id="tray-entry"
-          class="text-input tray-select"
-          :value="trayEntryId"
-          :disabled="!canChooseEntry"
-          @change="changeTrayEntry"
-        >
-          <option value="" disabled>{{ t('settings.tray.choose') }}</option>
-          <option v-for="entry in trayEntries" :key="entry.id" :value="entry.id">
-            {{ entry.name }}
-          </option>
-        </select>
+        <div class="select-wrap tray-entry-select">
+          <select
+            id="tray-entry"
+            class="text-input"
+            :value="trayEntryId"
+            :disabled="!canChooseEntry"
+            @change="changeTrayEntry"
+          >
+            <option value="" disabled>{{ t('settings.tray.choose') }}</option>
+            <option v-for="entry in trayEntries" :key="entry.id" :value="entry.id">
+              {{ entry.name }}
+            </option>
+          </select>
+          <svg class="select-wrap__chevron" viewBox="0 0 12 12" fill="none" aria-hidden="true">
+            <path
+              d="M2.5 4.5 6 8l3.5-3.5"
+              stroke="currentColor"
+              stroke-width="1.4"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            />
+          </svg>
+        </div>
       </div>
       <div v-if="entriesError" class="error-notice" role="alert">
         {{ t('settings.tray.entriesError') }}
@@ -492,10 +500,8 @@ legend {
   font-size: 11px;
   line-height: 1.7;
 }
-.tray-select {
-  max-width: 100%;
-  min-height: 36px;
-  width: 190px;
+.tray-entry-select {
+  width: min(190px, 100%);
 }
 .backup-actions {
   display: flex;

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 // 统一分段控件：类型、单位、重复等互斥选项共用
 defineProps<{
-  options: { value: string; label: string }[];
+  options: { value: string; label: string; disabled?: boolean }[];
   modelValue: string;
   disabled?: boolean;
 }>();
@@ -15,7 +15,7 @@ defineEmits<{ (e: 'update:modelValue', value: string): void }>();
       v-for="option in options"
       :key="option.value"
       type="button"
-      :disabled="disabled"
+      :disabled="disabled || option.disabled"
       class="seg__item"
       :class="{ 'seg__item--active': option.value === modelValue }"
       :aria-pressed="option.value === modelValue"
@@ -52,6 +52,11 @@ defineEmits<{ (e: 'update:modelValue', value: string): void }>();
   transition:
     background-color 0.15s ease-out,
     box-shadow 0.15s ease-out;
+}
+
+.seg__item:disabled {
+  cursor: default;
+  opacity: 0.6;
 }
 
 .seg__item--active {

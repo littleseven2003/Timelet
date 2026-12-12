@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { useClock } from '../composables/useClock';
 import { dateIso } from '../utils/entries';
@@ -31,6 +31,12 @@ const weekdayLabels = computed(() => {
 const viewYear = ref(new Date().getFullYear());
 const viewMonth = ref(new Date().getMonth()); // 0 基
 
+const jump = ref<'year' | 'month'>();
+const jumpPanel = ref<HTMLElement>();
+const yearButton = ref<HTMLButtonElement>();
+const monthButton = ref<HTMLButtonElement>();
+const focusedOption = ref(0);
+
 // 外部日期变化（如编辑回填）时同步日历视图
 watch(
   () => props.date,
@@ -38,6 +44,7 @@ watch(
     if (!value) return;
     const [year, month] = value.split('-').map(Number);
     if (!Number.isFinite(year) || !Number.isFinite(month)) return;
+    jump.value = undefined;
     viewYear.value = year!;
     viewMonth.value = month! - 1;
   },
@@ -92,17 +99,62 @@ const monthOptions = computed(() => {
   }));
 });
 
-function selectYear(event: Event) {
-  const year = Number((event.target as HTMLSelectElement).value);
-  if (Number.isFinite(year)) viewYear.value = year;
+const jumpOptions = computed(() =>
+  jump.value === 'year'
+    ? yearOptions.value.map((year) => ({ value: year, label: year }))
+    : monthOptions.value,
+);
+
+function toggleJump(part: 'year' | 'month') {
+  if (jump.value === part) {
+    closeJump();
+    return;
+  }
+  jump.value = part;
+  focusedOption.value =
+    part === 'year' ? yearOptions.value.indexOf(viewYear.value) : viewMonth.value;
+  void nextTick(() => focusJumpOption());
 }
 
-function selectMonth(event: Event) {
-  const month = Number((event.target as HTMLSelectElement).value);
-  if (Number.isFinite(month)) viewMonth.value = month;
+function focusJumpOption() {
+  jumpPanel.value?.querySelectorAll('button')[focusedOption.value]?.focus();
+}
+
+function closeJump(event?: KeyboardEvent) {
+  if (!jump.value) return;
+  event?.stopPropagation();
+  event?.preventDefault();
+  const trigger = jump.value === 'year' ? yearButton.value : monthButton.value;
+  jump.value = undefined;
+  trigger?.focus();
+}
+
+function selectJumpOption(value: number) {
+  if (jump.value === 'year') viewYear.value = value;
+  else viewMonth.value = value;
+  closeJump();
+}
+
+function navigateJump(event: KeyboardEvent) {
+  const last = jumpOptions.value.length - 1;
+  const columns = 4;
+  const destinations: Record<string, number> = {
+    ArrowLeft: focusedOption.value - 1,
+    ArrowRight: focusedOption.value + 1,
+    ArrowUp: focusedOption.value - columns,
+    ArrowDown: focusedOption.value + columns,
+    Home: 0,
+    End: last,
+  };
+  const destination = destinations[event.key];
+  if (destination === undefined) return;
+  event.preventDefault();
+  focusedOption.value = Math.max(0, Math.min(last, destination));
+  focusJumpOption();
 }
 
 function shiftMonth(delta: number) {
+  jump.value = undefined;
   const next = calendarDate(viewYear.value, viewMonth.value + delta, 1);
   viewYear.value = next.getFullYear();
   viewMonth.value = next.getMonth();
@@ -202,7 +254,7 @@ function setNow() {
 </script>
 
 <template>
-  <div class="picker">
+  <div class="picker" @keydown.esc="closeJump">
     <div class="picker__quick">
       <button
         v-for="option in quickOptions"
@@ -225,12 +277,15 @@ function setNow() {
         ‹
       </button>
       <div class="picker__ym">
-        <div class="picker__ym-select">
-          <select :value="viewYear" :aria-label="t('config.unit.year')" @change="selectYear">
-            <option v-for="year in yearOptions" :key="year" :value="year">
-              {{ year }}
-            </option>
-          </select>
+        <button
+          ref="yearButton"
+          class="picker__ym-button"
+          type="button"
+          :aria-label="t('config.unit.year') + ': ' + viewYear"
+          :aria-expanded="jump === 'year'"
+          @click="toggleJump('year')"
+        >
+          {{ viewYear }}
           <svg viewBox="0 0 12 12" fill="none" aria-hidden="true">
             <path
               d="M2.5 4.5 6 8l3.5-3.5"
@@ -240,13 +295,16 @@ function setNow() {
               stroke-linejoin="round"
             />
           </svg>
-        </div>
-        <div class="picker__ym-select">
-          <select :value="viewMonth" :aria-label="t('config.unit.month')" @change="selectMonth">
-            <option v-for="item in monthOptions" :key="item.value" :value="item.value">
-              {{ item.label }}
-            </option>
-          </select>
+        </button>
+        <button
+          ref="monthButton"
+          class="picker__ym-button"
+          type="button"
+          :aria-label="t('config.unit.month') + ': ' + monthOptions[viewMonth]?.label"
+          :aria-expanded="jump === 'month'"
+          @click="toggleJump('month')"
+        >
+          {{ monthOptions[viewMonth]?.label }}
           <svg viewBox="0 0 12 12" fill="none" aria-hidden="true">
             <path
               d="M2.5 4.5 6 8l3.5-3.5"
@@ -256,7 +314,7 @@ function setNow() {
               stroke-linejoin="round"
             />
           </svg>
-        </div>
+        </button>
       </div>
       <button
         class="picker__nav"
@@ -268,7 +326,33 @@ function setNow() {
       </button>
     </div>
 
-    <div class="picker__grid">
+    <div
+      v-if="jump"
+      :key="jump"
+      ref="jumpPanel"
+      class="picker__jump"
+      role="group"
+      :aria-label="t(`config.unit.${jump}`)"
+      @keydown="navigateJump"
+    >
+      <button
+        v-for="(option, index) in jumpOptions"
+        :key="option.value"
+        type="button"
+        class="picker__day"
+        :class="{
+          'picker__day--selected': option.value === (jump === 'year' ? viewYear : viewMonth),
+        }"
+        :aria-pressed="option.value === (jump === 'year' ? viewYear : viewMonth)"
+        :tabindex="index === focusedOption ? 0 : -1"
+        @focus="focusedOption = index"
+        @click="selectJumpOption(option.value)"
+      >
+        {{ option.label }}
+      </button>
+    </div>
+
+    <div v-else class="picker__grid">
       <span v-for="label in weekdayLabels" :key="label" class="picker__weekday">
         {{ label }}
       </span>
@@ -427,42 +511,48 @@ function setNow() {
   gap: 4px;
 }
 
-.picker__ym-select {
-  position: relative;
+.picker__ym-button {
   display: inline-flex;
   align-items: center;
-}
-
-.picker__ym-select select {
-  appearance: none;
+  gap: 4px;
   border: 1px solid transparent;
   background: transparent;
   color: var(--ts-text);
   font-size: 13px;
   font-weight: 600;
   line-height: 1.3;
-  padding: 4px 20px 4px 8px;
+  padding: 4px 6px 4px 8px;
   border-radius: 6px;
   cursor: pointer;
 }
 
-.picker__ym-select select:hover {
+.picker__ym-button:hover,
+.picker__ym-button[aria-expanded='true'] {
   background-color: var(--ts-hover);
   border-color: var(--ts-line);
 }
 
-.picker__ym-select option {
-  background-color: var(--ts-surface);
-  color: var(--ts-text);
-}
-
-.picker__ym-select svg {
-  position: absolute;
-  right: 6px;
+.picker__ym-button svg {
   width: 10px;
   height: 10px;
   color: var(--ts-text-2);
-  pointer-events: none;
+}
+
+.picker__jump {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 4px;
+  max-height: 192px;
+  padding: 4px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border: 1px solid var(--ts-line);
+  border-radius: 8px;
+}
+
+.picker__jump .picker__day {
+  min-height: 34px;
+  overflow-wrap: anywhere;
 }
 
 .picker__nav {
