@@ -28,10 +28,9 @@ const STABLE_MANIFEST: &str =
 const BETA_MANIFEST: &str =
     "https://github.com/littleseven2003/Timelet/releases/download/updater-beta/beta.json";
 
-const MIRROR_IDS: [&str; 4] = ["github", "ghfast", "gh-proxy", "mirror-ghproxy"];
+const MIRROR_IDS: [&str; 3] = ["github", "ghfast", "gh-proxy"];
 const GHFAST_PREFIX: &str = "https://ghfast.top/";
 const GH_PROXY_PREFIX: &str = "https://gh-proxy.com/";
-const MIRROR_GHPROXY_PREFIX: &str = "https://mirror.ghproxy.com/";
 const PACKAGE_PATH_PREFIX: &str = "/littleseven2003/timelet/releases/download/";
 
 const PROBE_TIMEOUT: Duration = Duration::from_secs(3);
@@ -443,7 +442,7 @@ async fn check_feed(
 
     let raw_json = match &chosen.result {
         ProbeResult::Success(ProbeBody::Json(body)) => body.clone(),
-        ProbeResult::Success(ProbeBody::NoContent) => {
+        ProbeResult::Success(ProbeBody::NoContent) | ProbeResult::Status(404) => {
             return Ok(no_update(current.to_string(), mirror));
         }
         ProbeResult::Transport(_) | ProbeResult::Status(_) | ProbeResult::InvalidManifest(_) => {
@@ -657,7 +656,11 @@ fn parse_candidate(
 
 fn parse_mirror_mode(mode: &str) -> Result<MirrorPreference, String> {
     let mode = mode.trim();
-    if mode.is_empty() || mode.eq_ignore_ascii_case("auto") {
+    // 已保存的旧镜像设置回退为自动选择。
+    if mode.is_empty()
+        || mode.eq_ignore_ascii_case("auto")
+        || mode.eq_ignore_ascii_case("mirror-ghproxy")
+    {
         return Ok(MirrorPreference::Auto);
     }
     MIRROR_IDS
@@ -741,7 +744,11 @@ async fn probe_mirrors(targets: Vec<ProbeTarget>) -> Vec<ProbeOutcome> {
 
 fn probe_client() -> Result<reqwest::Client, String> {
     install_crypto_provider();
-    secure_redirects(reqwest::Client::builder())
+    let builder = secure_redirects(reqwest::Client::builder());
+    // 单元测试只探测回环地址，避免系统代理将断连转换为 HTTP 错误。
+    #[cfg(test)]
+    let builder = builder.no_proxy();
+    builder
         .user_agent(concat!("Timelet/", env!("CARGO_PKG_VERSION")))
         .connect_timeout(PROBE_CONNECT_TIMEOUT)
         .timeout(PROBE_TIMEOUT)
@@ -833,6 +840,16 @@ fn select_probe(outcomes: &[ProbeOutcome], preference: MirrorPreference) -> Resu
         return Ok(index);
     }
     if let Some(index) = successful.first().copied() {
+        return Ok(index);
+    }
+
+    // 清单尚未发布，或镜像尚未同步。即使固定源返回 404，也优先使用其他源的有效清单。
+    if let Some((index, _)) = outcomes
+        .iter()
+        .enumerate()
+        .filter(|(_, outcome)| matches!(outcome.result, ProbeResult::Status(404)))
+        .min_by_key(|(_, outcome)| (outcome.latency, outcome.order))
+    {
         return Ok(index);
     }
 
@@ -1005,8 +1022,6 @@ fn rewrite_github_url(id: &str, canonical: &Url) -> Result<Url, String> {
         "ghfast" => Url::parse(&format!("{GHFAST_PREFIX}{canonical}"))
             .map_err(|error| format!("镜像地址改写失败：{error}"))?,
         "gh-proxy" => Url::parse(&format!("{GH_PROXY_PREFIX}{canonical}"))
-            .map_err(|error| format!("镜像地址改写失败：{error}"))?,
-        "mirror-ghproxy" => Url::parse(&format!("{MIRROR_GHPROXY_PREFIX}{canonical}"))
             .map_err(|error| format!("镜像地址改写失败：{error}"))?,
         _ => return Err(format!("未知的更新镜像：{id}")),
     };
@@ -1281,10 +1296,7 @@ mod tests {
             rewritten.as_str(),
             "https://ghfast.top/https://github.com/littleseven2003/Timelet/releases/download/v0.2.0/Timelet.app.tar.gz"
         );
-        let rewritten = rewrite_github_url("mirror-ghproxy", &canonical).unwrap();
-        assert!(rewritten
-            .as_str()
-            .starts_with("https://mirror.ghproxy.com/https://github.com/"));
+        assert!(rewrite_github_url("mirror-ghproxy", &canonical).is_err());
     }
 
     #[test]
@@ -1625,6 +1637,61 @@ mod tests {
         assert_eq!(outcomes[chosen].mirror_id, "fast");
     }
 
+    fn disconnected_server() -> Server {
+        Server::start(vec![Route {
+            path: "/latest.json",
+            status: 0,
+            delay: Duration::ZERO,
+            body: Vec::new(),
+        }])
+    }
+
+    #[test]
+    fn missing_manifest_is_reachable_without_an_update() {
+        let missing = Server::start(vec![]);
+        let outcomes =
+            tauri::async_runtime::block_on(probe_mirrors(probes(&[("github", &missing)])));
+        let chosen = select_probe(&outcomes, MirrorPreference::Auto).unwrap();
+        assert!(matches!(outcomes[chosen].result, ProbeResult::Status(404)));
+        assert!(outcomes[chosen].latency < PROBE_TIMEOUT);
+    }
+
+    #[test]
+    fn missing_manifest_survives_network_failure_but_does_not_hide_valid_feed() {
+        let missing = Server::start(vec![]);
+        let disconnected = disconnected_server();
+        let valid = Server::start(vec![Route {
+            path: "/latest.json",
+            status: 200,
+            delay: Duration::ZERO,
+            body: serde_json::to_vec(&manifest("0.2.0")).unwrap(),
+        }]);
+        let outcomes = tauri::async_runtime::block_on(probe_mirrors(probes(&[
+            ("github", &disconnected),
+            ("ghfast", &missing),
+            ("gh-proxy", &valid),
+        ])));
+        assert_eq!(select_probe(&outcomes[..2], MirrorPreference::Auto), Ok(1));
+        assert_eq!(
+            select_probe(&outcomes, MirrorPreference::Pinned("ghfast")),
+            Ok(2)
+        );
+    }
+
+    #[test]
+    fn all_transport_failures_are_errors() {
+        let first = disconnected_server();
+        let second = disconnected_server();
+        let outcomes = tauri::async_runtime::block_on(probe_mirrors(probes(&[
+            ("github", &first),
+            ("ghfast", &second),
+        ])));
+        assert!(outcomes
+            .iter()
+            .all(|o| matches!(o.result, ProbeResult::Transport(_))));
+        assert!(select_probe(&outcomes, MirrorPreference::Auto).is_err());
+    }
+
     #[test]
     fn all_failed_probes_report_each_mirror() {
         let failed = Server::start(vec![Route {
@@ -1679,10 +1746,10 @@ mod tests {
             .manifest_url
             .as_str()
             .starts_with("https://gh-proxy.com/https://github.com/"));
-        assert!(targets[3]
-            .manifest_url
-            .as_str()
-            .starts_with("https://mirror.ghproxy.com/https://github.com/"));
+        assert!(matches!(
+            parse_mirror_mode("mirror-ghproxy"),
+            Ok(MirrorPreference::Auto)
+        ));
         assert!(parse_mirror_mode("unknown").is_err());
         let beta = probe_targets(false, "auto", &[]).unwrap();
         assert_eq!(beta[0].manifest_url.as_str(), BETA_MANIFEST);

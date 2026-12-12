@@ -5,7 +5,7 @@ export type ThemeMode = 'system' | 'light' | 'dark';
 export type TrayDisplay = { mode: 'icon' | 'recent' } | { mode: 'specific'; entryId: string };
 export type TrayFallback = 'archived' | 'missing';
 export type UpdateChannel = 'stable' | 'beta';
-export type UpdateMirrorMode = 'auto' | 'github' | 'ghfast' | 'gh-proxy' | 'mirror-ghproxy';
+export type UpdateMirrorMode = 'auto' | 'github' | 'ghfast' | 'gh-proxy';
 
 export interface AppSettings {
   /** 开机自启（实际自启项由官方自启插件维护，此处为展示状态） */

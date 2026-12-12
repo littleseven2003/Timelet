@@ -1,13 +1,7 @@
 import type { UpdateMirrorMode } from '../api/settings';
 import type { UpdateCheckResult, UpdateInfo, UpdateProgress } from '../api/updater';
 
-export const updateMirrorModes: UpdateMirrorMode[] = [
-  'auto',
-  'github',
-  'ghfast',
-  'gh-proxy',
-  'mirror-ghproxy',
-];
+export const updateMirrorModes: UpdateMirrorMode[] = ['auto', 'github', 'ghfast', 'gh-proxy'];
 
 export function normalizeMirrorMode(value: string | null | undefined): UpdateMirrorMode {
   return updateMirrorModes.includes(value as UpdateMirrorMode)

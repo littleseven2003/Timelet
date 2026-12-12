@@ -239,7 +239,6 @@ async function checkNow() {
 
     <div v-if="checkError" class="error-notice update-message" role="alert">
       <p>{{ t('settings.updates.checkError') }}</p>
-      <p class="update-detail">{{ checkError }}</p>
       <button class="btn" type="button" @click="checkNow">
         {{ t('settings.updates.retry') }}
       </button>
@@ -345,7 +344,11 @@ async function checkNow() {
     </div>
 
     <p v-else-if="hasChecked && !checking && !checkError" class="update-status" role="status">
-      {{ t('settings.updates.upToDate', { version: installedVersion }) }}
+      {{
+        settings.updateChannel === 'stable' && installedVersion.split('+')[0].includes('-')
+          ? t('settings.updates.noStableUpdate')
+          : t('settings.updates.upToDate', { version: installedVersion })
+      }}
     </p>
     <p v-else-if="!checking && !checkError" class="update-status">
       {{ t('settings.updates.idle') }}

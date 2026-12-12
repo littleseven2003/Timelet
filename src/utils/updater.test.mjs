@@ -15,6 +15,7 @@ test('update source falls back to automatic for missing or unknown values', () =
   assert.equal(u.normalizeMirrorMode('ghfast'), 'ghfast');
   assert.equal(u.normalizeMirrorMode('gh-proxy'), 'gh-proxy');
   assert.equal(u.normalizeMirrorMode('mirror.ghproxy.com'), 'auto');
+  assert.equal(u.normalizeMirrorMode('mirror-ghproxy'), 'auto');
   assert.equal(u.normalizeMirrorMode(undefined), 'auto');
 });
 
