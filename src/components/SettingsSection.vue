@@ -15,6 +15,7 @@ import {
   previewBackup,
 } from '../api/backup';
 import { importCounts, readBackup, type ImportPreview, type ImportStrategy } from '../utils/backup';
+import FeedbackToast from './FeedbackToast.vue';
 import SegmentedControl from './SegmentedControl.vue';
 import ToggleSwitch from './ToggleSwitch.vue';
 const { t } = useI18n();
@@ -88,6 +89,10 @@ async function readLaunch() {
   }
 }
 onMounted(readLaunch);
+function retryLaunch() {
+  actionError.value = '';
+  void readLaunch();
+}
 async function save(patch: Partial<AppSettings>) {
   actionError.value = '';
   message.value = '';
@@ -208,16 +213,17 @@ function confirmImport() {
 
 <template>
   <section class="settings">
-    <div v-if="error" class="error-notice" role="alert">
-      {{ error }}<button class="btn" type="button" @click="retry">{{ t('common.retry') }}</button>
-    </div>
-    <div v-if="actionError" class="error-notice" role="alert">
-      {{ actionError
-      }}<button v-if="!launchKnown" class="btn" type="button" @click="readLaunch">
-        {{ t('common.retry') }}
-      </button>
-    </div>
-    <p v-if="message" class="saved" role="status">{{ message }}</p>
+    <Teleport to="#workspace-toasts">
+      <FeedbackToast v-if="error" :message="error" error>
+        <button class="btn" type="button" @click="retry">{{ t('common.retry') }}</button>
+      </FeedbackToast>
+      <FeedbackToast v-if="actionError" :message="actionError" error @dismiss="actionError = ''">
+        <button v-if="!launchKnown" class="btn" type="button" @click="retryLaunch">
+          {{ t('common.retry') }}
+        </button>
+      </FeedbackToast>
+      <FeedbackToast v-if="message" :message="message" @dismiss="message = ''" />
+    </Teleport>
     <fieldset :disabled="disabled">
       <legend>{{ t('settings.groupGeneral') }}</legend>
       <label class="settings-row"
@@ -518,10 +524,5 @@ legend {
 .backup-preview strong,
 .backup-result {
   overflow-wrap: anywhere;
-}
-.saved {
-  color: var(--ts-teal);
-  font-size: 12px;
-  margin: 0;
 }
 </style>

@@ -2,6 +2,8 @@
 :root {
   color-scheme: light;
   --ts-content-width: 540px;
+  --ts-scrollbar: color-mix(in srgb, var(--ts-text-2) 44%, transparent);
+  --ts-scrollbar-hover: color-mix(in srgb, var(--ts-text-2) 68%, transparent);
   --ts-bg: #f5f8fa;
   --ts-surface: #ffffff;
   --ts-rail: #edf3f6;
@@ -85,6 +87,40 @@
 *::before,
 *::after {
   box-sizing: border-box;
+}
+
+@supports selector(::-webkit-scrollbar) {
+  ::-webkit-scrollbar {
+    width: 7px;
+    height: 7px;
+  }
+
+  ::-webkit-scrollbar-track,
+  ::-webkit-scrollbar-corner {
+    background: transparent;
+  }
+
+  ::-webkit-scrollbar-thumb {
+    border-radius: 999px;
+    background: var(--ts-scrollbar);
+    border: 1px solid transparent;
+    background-clip: padding-box;
+  }
+
+  ::-webkit-scrollbar-thumb:hover {
+    background-color: var(--ts-scrollbar-hover);
+  }
+}
+
+@supports not selector(::-webkit-scrollbar) {
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: var(--ts-scrollbar) transparent;
+  }
+
+  *:hover {
+    scrollbar-color: var(--ts-scrollbar-hover) transparent;
+  }
 }
 
 html,
@@ -259,6 +295,17 @@ textarea.text-input {
   transform: translateY(-50%);
   color: var(--ts-text-2);
   pointer-events: none;
+}
+.toast-stack {
+  position: absolute;
+  z-index: 5;
+  inset: var(--toast-top, 8px) 12px auto;
+  display: grid;
+  justify-items: center;
+  pointer-events: none;
+}
+.toast-stack > .toast ~ .toast {
+  display: none;
 }
 .error-notice {
   color: var(--ts-coral);

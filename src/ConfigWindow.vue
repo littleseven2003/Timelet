@@ -33,6 +33,7 @@ import FeaturedEntry from './components/FeaturedEntry.vue';
 import EntryRow from './components/EntryRow.vue';
 import ReminderPause from './components/ReminderPause.vue';
 import ConfirmDialog from './components/ConfirmDialog.vue';
+import FeedbackToast from './components/FeedbackToast.vue';
 import EntryTypeSymbol from './components/EntryTypeSymbol.vue';
 import InterfaceSymbol from './components/InterfaceSymbol.vue';
 import GroupManager from './components/GroupManager.vue';
@@ -88,6 +89,7 @@ const snapshot = ref('');
 const nearIsleSnapshot = ref(false);
 const isNew = ref(false);
 const EntryEditor = shallowRef<Component>();
+const editor = ref<{ canSave: boolean; entryForSave: () => Entry | undefined }>();
 let editorLoad: Promise<void> | undefined;
 function loadEditor() {
   if (!editorLoad) {
@@ -115,12 +117,15 @@ const dirty = computed(
 );
 const orderDraft = ref<Entry[] | null>(null);
 const dragId = ref<string | null>(null);
+const dialogBusy = ref(false);
 const pendingDialog = ref<{
   title: string;
   text: string;
   confirm: string;
   danger?: boolean;
-  run: () => Promise<void> | void;
+  cancel?: string;
+  discard?: string;
+  run: (discard: boolean) => Promise<void> | void;
 } | null>(null);
 const unarchived = computed(() => entries.value.filter((entry) => !entry.archived));
 const active = computed(() => unarchived.value.filter((entry) => !isCompleted(entry)));
@@ -302,16 +307,38 @@ async function run(action: () => Promise<void>, success?: string) {
   }
 }
 function leave(action: () => void | Promise<void>) {
-  if (busy.value || pendingDialog.value) return;
+  if (busy.value || pendingDialog.value || dialogBusy.value) return;
   if (dirty.value || orderDraft.value) {
+    const editingDraft = dirty.value;
+    const canSave = editingDraft && editor.value?.canSave;
+    actionError.value = '';
     pendingDialog.value = {
       title: t('config.unsavedTitle'),
-      text: t('config.unsavedText'),
-      confirm: t('config.discard'),
-      run: async () => {
+      text: t(
+        canSave
+          ? 'config.unsavedSaveText'
+          : editingDraft
+            ? 'config.unsavedInvalidText'
+            : 'config.unsavedText',
+      ),
+      confirm: t(canSave ? 'config.saveAndLeave' : 'config.discard'),
+      cancel: editingDraft ? t('config.keepEditing') : undefined,
+      discard: canSave ? t('config.discard') : undefined,
+      danger: !canSave,
+      run: async (discard) => {
+        if (canSave && !discard) {
+          const entry = editor.value?.entryForSave();
+          if (!entry) throw new Error(t('config.unsavedInvalidText'));
+          await persistEntry(entry);
+        }
         editing.value = null;
         orderDraft.value = null;
+        pendingDialog.value = null;
         await action();
+        if (canSave && !discard) {
+          message.value = t('common.saved');
+          undo.value = null;
+        }
       },
     };
   } else {
@@ -379,14 +406,13 @@ function cancelEdit() {
     focusEntry(id);
   });
 }
-async function save(entry: Entry) {
+function persistEntry(entry: Entry) {
   const original = JSON.parse(snapshot.value) as Entry;
-  if (
-    await run(
-      () => upsert(entry, isNew.value ? undefined : original.updatedAt, editingNearIsle.value),
-      t('common.saved'),
-    )
-  ) {
+  return upsert(entry, isNew.value ? undefined : original.updatedAt, editingNearIsle.value);
+}
+async function save(entry: Entry) {
+  if (busy.value || pendingDialog.value || dialogBusy.value) return;
+  if (await run(() => persistEntry(entry), t('common.saved'))) {
     editing.value = null;
     undo.value = null;
     search.value = '';
@@ -446,15 +472,15 @@ function askRemove(entry: Entry) {
     },
   };
 }
-async function confirmDialog() {
+async function confirmDialog(discard = false) {
   const dialog = pendingDialog.value;
-  if (!dialog) return;
-  if (
-    await run(async () => {
-      await dialog.run();
-    })
-  )
-    pendingDialog.value = null;
+  if (!dialog || dialogBusy.value || busy.value) return;
+  dialogBusy.value = true;
+  try {
+    if (await run(() => Promise.resolve(dialog.run(discard)))) pendingDialog.value = null;
+  } finally {
+    dialogBusy.value = false;
+  }
 }
 async function performUndo() {
   if (undo.value && (await run(undo.value, t('config.undone')))) undo.value = null;
@@ -528,11 +554,21 @@ watch(active, () => {
   }
 });
 function keydown(event: KeyboardEvent) {
-  if (event.key === 'Escape' && !pendingDialog.value && !document.querySelector('dialog[open]')) {
+  if (
+    event.key === 'Escape' &&
+    !event.defaultPrevented &&
+    !pendingDialog.value &&
+    !document.querySelector('dialog[open]')
+  ) {
     if (editing.value) cancelEdit();
     else if (expanded.value) closeReminder(expanded.value);
   }
-  if ((event.metaKey || event.ctrlKey) && event.key === 'Enter' && editing.value) {
+  if (
+    (event.metaKey || event.ctrlKey) &&
+    event.key === 'Enter' &&
+    editing.value &&
+    !pendingDialog.value
+  ) {
     event.preventDefault();
     // 编辑器为按需加载组件，直接提交当前表单，避免依赖异步组件 ref。
     document.querySelector<HTMLFormElement>('form.editor')?.requestSubmit();
@@ -573,15 +609,13 @@ onMounted(async () => {
     }
     stopAction = stop;
     const close = await getCurrentWindow().onCloseRequested((event) => {
-      if (busy.value) {
+      if (busy.value || pendingDialog.value || dialogBusy.value) {
         event.preventDefault();
         return;
       }
       if (dirty.value || orderDraft.value) {
         event.preventDefault();
-        leave(async () => {
-          await run(() => getCurrentWindow().destroy());
-        });
+        leave(() => getCurrentWindow().destroy());
       }
     });
     if (disposed) {
@@ -658,46 +692,58 @@ onBeforeUnmount(() => {
         </button>
       </nav>
     </aside>
-    <main ref="mainContent" class="main-content">
-      <div v-if="error" class="error-notice" role="alert">
-        <strong>{{ t('common.loadError') }}</strong>
-        <p>{{ error }}</p>
+    <div id="workspace-toasts" class="toast-stack">
+      <FeedbackToast v-if="error" :message="error" :title="t('common.loadError')" error>
         <button class="btn" type="button" :disabled="loading" @click="reload">
           {{ t('common.retry') }}
         </button>
-      </div>
-      <div v-if="settingsError && nav !== 'settings'" class="error-notice" role="alert">
-        {{ settingsError
-        }}<button class="btn" type="button" @click="retrySettings">{{ t('common.retry') }}</button>
-      </div>
-      <div v-if="reminderError && !editing" class="error-notice" role="alert">
-        <strong>{{ t('reminder.actionError') }}</strong>
-        <p>{{ reminderError }}</p>
+      </FeedbackToast>
+      <FeedbackToast v-if="settingsError && nav !== 'settings'" :message="settingsError" error>
+        <button class="btn" type="button" @click="retrySettings">{{ t('common.retry') }}</button>
+      </FeedbackToast>
+      <FeedbackToast
+        v-if="reminderError && !editing"
+        :message="reminderError"
+        :title="t('reminder.actionError')"
+        error
+      >
         <button class="btn" type="button" :disabled="reminderBusy" @click="reloadReminders">
           {{ t('common.retry') }}
         </button>
-      </div>
-      <div v-if="actionError && !editing && !pendingDialog" class="error-notice" role="alert">
-        {{ actionError
-        }}<button class="btn" type="button" @click="actionError = ''">
-          {{ t('common.dismiss') }}
-        </button>
-      </div>
-      <div v-if="message" class="feedback" role="status">
-        <span>{{ message }}</span
-        ><button v-if="undo" type="button" :disabled="busy || !!error" @click="performUndo">
-          {{ t('config.undo') }}</button
-        ><button
+      </FeedbackToast>
+      <FeedbackToast
+        v-if="actionError && !editing && !pendingDialog"
+        :message="actionError"
+        error
+        @dismiss="actionError = ''"
+      />
+      <FeedbackToast
+        v-if="nav === 'completed' && !editing && historyError"
+        :message="historyError"
+        error
+      >
+        <button class="btn" type="button" @click="historyRetry++">{{ t('common.retry') }}</button>
+      </FeedbackToast>
+      <FeedbackToast
+        v-if="message"
+        :message="message"
+        @dismiss="
+          message = '';
+          undo = null;
+        "
+      >
+        <button
+          v-if="undo"
+          class="btn"
           type="button"
-          :aria-label="t('common.dismiss')"
-          @click="
-            message = '';
-            undo = null;
-          "
+          :disabled="busy || !!error"
+          @click="performUndo"
         >
-          ×
+          {{ t('config.undo') }}
         </button>
-      </div>
+      </FeedbackToast>
+    </div>
+    <main ref="mainContent" class="main-content">
       <header
         v-if="!editing"
         class="page-header"
@@ -735,6 +781,7 @@ onBeforeUnmount(() => {
       <component
         :is="EntryEditor"
         v-if="editing && EntryEditor"
+        ref="editor"
         :key="editing.id"
         v-model="editing"
         v-model:near-isle="editingNearIsle"
@@ -943,11 +990,7 @@ onBeforeUnmount(() => {
         </footer>
       </template>
       <template v-else-if="nav === 'completed'">
-        <div v-if="historyError" class="error-notice" role="alert">
-          <p>{{ historyError }}</p>
-          <button class="btn" type="button" @click="historyRetry++">{{ t('common.retry') }}</button>
-        </div>
-        <p v-else-if="!completedHistory && !reminderError" class="empty" role="status">
+        <p v-if="!historyError && !completedHistory && !reminderError" class="empty" role="status">
           {{ t('common.loading') }}
         </p>
         <p v-else-if="completedHistory && !completed.length" class="empty">
@@ -986,8 +1029,11 @@ onBeforeUnmount(() => {
       :title="pendingDialog.title"
       :confirm="pendingDialog.confirm"
       :danger="pendingDialog.danger"
-      :busy="busy"
-      @confirm="confirmDialog"
+      :busy="busy || dialogBusy"
+      :cancel-label="pendingDialog.cancel"
+      :discard="pendingDialog.discard"
+      @confirm="confirmDialog()"
+      @discard="confirmDialog(true)"
       @cancel="pendingDialog = null"
       ><p>{{ pendingDialog.text }}</p>
       <p v-if="actionError" class="error-notice" role="alert">{{ actionError }}</p></ConfirmDialog
@@ -1006,6 +1052,29 @@ onBeforeUnmount(() => {
   background: var(--ts-surface);
   isolation: isolate;
   overflow: hidden;
+}
+.workspace--overlay {
+  --toast-top: 36px;
+}
+.workspace > .toast-stack {
+  max-width: 380px;
+  margin-inline: auto;
+}
+@media (max-width: 600px) {
+  .workspace {
+    --toast-top: 112px;
+  }
+  .workspace--overlay {
+    --toast-top: 128px;
+  }
+  .workspace > .toast-stack {
+    inset-inline-start: 124px;
+  }
+}
+@media (max-width: 480px) {
+  .workspace > .toast-stack {
+    inset-inline-start: 104px;
+  }
 }
 .sidebar {
   position: relative;
@@ -1085,7 +1154,6 @@ nav {
   padding: 30px 34px 18px;
   overflow-y: auto;
   min-width: 0;
-  scrollbar-width: thin;
 }
 .page-header {
   display: flex;
@@ -1232,26 +1300,6 @@ nav {
   width: 50px;
   height: 50px;
   opacity: 0.6;
-}
-.feedback {
-  display: flex;
-  gap: 12px;
-  align-items: center;
-  color: var(--ts-teal);
-  background: var(--ts-focus);
-  padding: 10px 12px;
-  margin-bottom: 16px;
-  border-radius: 7px;
-  font-size: 12px;
-}
-.feedback span {
-  flex: 1;
-}
-.feedback button {
-  color: inherit;
-  border: 0;
-  background: none;
-  cursor: pointer;
 }
 .order-list {
   list-style: none;

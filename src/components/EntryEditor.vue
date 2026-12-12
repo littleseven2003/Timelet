@@ -55,7 +55,6 @@ const original = {
 };
 const nameInput = ref<HTMLInputElement>();
 const dateButton = ref<HTMLButtonElement>();
-const form = ref<HTMLFormElement>();
 const calendarOpen = ref(!draft.value.date);
 const validation = ref('');
 const appliedTemplate = ref<EntryTemplate>();
@@ -223,7 +222,14 @@ const dateLabel = computed(() => {
   if (draft.value.entryType === 'reminder') return t('reminder.dateAndTime');
   return t(draft.value.repeat ? 'config.firstDate' : 'config.targetDate');
 });
-const canSave = computed(() => !!draft.value.name.trim() && validSchedule.value);
+const saveIssue = computed(() => {
+  if (!draft.value.name.trim() || !validSchedule.value)
+    return scheduleIssue.value || t('config.saveHint');
+  return missingGroup.value ? t('config.groupRemovedHint') : '';
+});
+const canSave = computed(
+  () => !props.busy && !props.blocked && !checkingPermission.value && !saveIssue.value,
+);
 
 function newNotificationRule() {
   return { revision: crypto.randomUUID(), enabledAt: new Date().toISOString() };
@@ -285,8 +291,7 @@ async function toggleNotification(enabled: boolean) {
   draft.value.notification = hadNotification ? null : undefined;
 }
 
-function changeRepeat(event: Event) {
-  const value = (event.target as HTMLSelectElement).value;
+function changeRepeat(value: string) {
   draft.value.repeat = value === 'none' ? undefined : (value as Entry['repeat']);
 }
 
@@ -328,18 +333,9 @@ function chooseDate(date: string) {
     void nextTick(() => dateButton.value?.focus());
   }
 }
-function submit() {
-  if (props.busy || props.blocked || checkingPermission.value) return;
-  if (!canSave.value) {
-    validation.value = scheduleIssue.value || t('config.saveHint');
-    return;
-  }
-  if (missingGroup.value) {
-    validation.value = t('config.groupRemovedHint');
-    return;
-  }
-  validation.value = '';
-  emit('save', {
+function entryForSave(): Entry | undefined {
+  if (!canSave.value) return;
+  return {
     ...draft.value,
     name: draft.value.name.trim(),
     repeat:
@@ -352,14 +348,19 @@ function submit() {
         ? { ...draft.value.notification, ...newNotificationRule() }
         : draft.value.notification,
     updatedAt: new Date().toISOString(),
-  });
+  };
+}
+function submit() {
+  const entry = entryForSave();
+  validation.value = saveIssue.value;
+  if (entry) emit('save', entry);
 }
 onMounted(() => nameInput.value?.focus());
-defineExpose({ submit: () => form.value?.requestSubmit() });
+defineExpose({ canSave, entryForSave });
 </script>
 
 <template>
-  <form ref="form" class="editor" @submit.prevent="submit">
+  <form class="editor" @submit.prevent="submit">
     <header>
       <span class="eyebrow">TIMELET</span>
       <h1>{{ t(isNew ? 'config.addEntry' : 'config.editEntry') }}</h1>
@@ -439,28 +440,14 @@ defineExpose({ submit: () => form.value?.requestSubmit() });
         <small v-if="scheduleIssue" class="field-hint">{{ scheduleIssue }}</small>
       </div>
       <div v-if="draft.entryType !== 'elapsed'" class="field frequency-field">
-        <label for="entry-repeat">{{ t('config.fieldRepeat') }}</label>
-        <div class="select-wrap">
-          <select
-            id="entry-repeat"
-            class="text-input"
-            :value="draft.repeat ?? 'none'"
-            @change="changeRepeat"
-          >
-            <option v-for="option in repeats" :key="option.value" :value="option.value">
-              {{ option.label }}
-            </option>
-          </select>
-          <svg class="select-wrap__chevron" viewBox="0 0 12 12" fill="none" aria-hidden="true">
-            <path
-              d="M2.5 4.5 6 8l3.5-3.5"
-              stroke="currentColor"
-              stroke-width="1.4"
-              stroke-linecap="round"
-              stroke-linejoin="round"
-            />
-          </svg>
-        </div>
+        <span id="entry-repeat-label">{{ t('config.fieldRepeat') }}</span>
+        <SegmentedControl
+          id="entry-repeat"
+          :options="repeats"
+          :model-value="draft.repeat ?? 'none'"
+          aria-labelledby="entry-repeat-label"
+          @update:model-value="changeRepeat"
+        />
         <small v-if="notificationOn && draft.repeat === 'workday'">{{
           t('reminder.repeatHint')
         }}</small
@@ -604,11 +591,7 @@ defineExpose({ submit: () => form.value?.requestSubmit() });
       <small>{{ scheduleIssue || t('config.saveHint') }}</small
       ><button class="btn" type="button" :disabled="busy" @click="emit('cancel')">
         {{ t('config.cancel') }}</button
-      ><button
-        class="btn btn--primary"
-        type="submit"
-        :disabled="busy || blocked || checkingPermission || !canSave"
-      >
+      ><button class="btn btn--primary" type="submit" :disabled="!canSave">
         {{ busy ? t('common.saving') : t(isNew ? 'config.createEntry' : 'config.saveChanges') }}
       </button>
     </footer>
@@ -654,8 +637,14 @@ fieldset {
   color: var(--ts-text);
 }
 .title-input {
-  font-size: 18px;
-  padding: 12px;
+  font-size: 15px;
+  padding: 9px 11px;
+}
+.frequency-field :deep(.seg) {
+  flex-wrap: wrap;
+}
+.frequency-field :deep(.seg__item) {
+  flex: 1 0 auto;
 }
 .template-actions {
   display: flex;
@@ -673,6 +662,9 @@ fieldset {
   color: var(--ts-text);
 }
 .date-button {
+  font-size: 15px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
   display: flex;
   align-items: center;
   justify-content: space-between;

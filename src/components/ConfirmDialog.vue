@@ -1,8 +1,15 @@
 <script setup lang="ts">
 import { onMounted, onBeforeUnmount, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
-defineProps<{ title: string; confirm: string; busy?: boolean; danger?: boolean }>();
-const emit = defineEmits<{ confirm: []; cancel: [] }>();
+defineProps<{
+  title: string;
+  confirm: string;
+  busy?: boolean;
+  danger?: boolean;
+  cancelLabel?: string;
+  discard?: string;
+}>();
+const emit = defineEmits<{ confirm: []; cancel: []; discard: [] }>();
 const { t } = useI18n();
 const dialog = ref<HTMLDialogElement>();
 const previous = document.activeElement as HTMLElement | null;
@@ -25,7 +32,16 @@ onBeforeUnmount(() => {
     <div id="confirm-text"><slot /></div>
     <div class="dialog-actions">
       <button type="button" class="btn" autofocus :disabled="busy" @click="$emit('cancel')">
-        {{ t('config.cancel') }}
+        {{ cancelLabel ?? t('config.cancel') }}
+      </button>
+      <button
+        v-if="discard"
+        type="button"
+        class="btn btn--danger"
+        :disabled="busy"
+        @click="$emit('discard')"
+      >
+        {{ discard }}
       </button>
       <button
         type="button"
@@ -64,6 +80,7 @@ h2 {
 }
 .dialog-actions {
   display: flex;
+  flex-wrap: wrap;
   justify-content: flex-end;
   gap: 10px;
   margin-top: 24px;
