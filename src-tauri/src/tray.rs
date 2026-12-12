@@ -164,7 +164,7 @@ fn open_main_now(app: &AppHandle, action: Option<EntryAction>) {
         "时屿 · {}",
         app.config().product_name.as_deref().unwrap_or("Timelet")
     ))
-    .min_inner_size(700.0, 520.0);
+    .min_inner_size(375.0, 520.0);
 
     #[cfg(target_os = "macos")]
     {
