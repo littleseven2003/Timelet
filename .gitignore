@@ -48,6 +48,7 @@ pnpm-debug.log.*
 *.p12
 *.pfx
 *.key
+.tauri/
 *.pem
 *.p8
 *.jks
