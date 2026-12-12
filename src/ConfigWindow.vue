@@ -766,23 +766,6 @@ onBeforeUnmount(() => {
             :disabled="busy || !loaded || !!error || !!pendingDialog"
             @select="selectGroup"
           />
-          <button
-            v-if="canOrder"
-            class="btn btn--quiet"
-            type="button"
-            :disabled="busy || !!error"
-            @click="startOrder"
-          >
-            {{ t('config.reorder') }}</button
-          ><button
-            v-if="canOrder && manual"
-            class="btn btn--quiet"
-            type="button"
-            :disabled="busy || !!error"
-            @click="resetOrder"
-          >
-            {{ t('config.autoOrder') }}
-          </button>
           <div class="view-switch" role="group" :aria-label="t('config.timeline.view')">
             <button
               v-for="option in ['list', 'timeline'] as const"
@@ -937,7 +920,26 @@ onBeforeUnmount(() => {
           </template>
         </template>
         <footer v-if="loaded" class="list-count">
-          {{ filtered.length }} {{ t('config.entriesUnit') }}
+          <span>{{ filtered.length }} {{ t('config.entriesUnit') }}</span>
+          <span v-if="!orderDraft && canOrder" class="list-count__actions">
+            <button
+              class="btn btn--quiet list-count__btn"
+              type="button"
+              :disabled="busy || !!error"
+              @click="startOrder"
+            >
+              {{ t('config.reorder') }}
+            </button>
+            <button
+              v-if="manual"
+              class="btn btn--quiet list-count__btn"
+              type="button"
+              :disabled="busy || !!error"
+              @click="resetOrder"
+            >
+              {{ t('config.autoOrder') }}
+            </button>
+          </span>
         </footer>
       </template>
       <template v-else-if="nav === 'completed'">
@@ -1198,9 +1200,27 @@ nav {
   margin: 0;
 }
 .list-count {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
   color: var(--ts-text-2);
-  font-size: 10px;
-  padding: 22px 7px 4px;
+  font-size: 11px;
+  padding: 18px 7px 4px;
+}
+.list-count__actions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  margin-inline-start: auto;
+  align-items: center;
+  gap: 4px;
+}
+.list-count__btn {
+  min-height: 26px;
+  padding: 2px 8px;
+  font-size: 11px;
+  color: var(--ts-text-2);
 }
 .empty {
   text-align: center;

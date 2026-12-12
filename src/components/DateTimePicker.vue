@@ -2,6 +2,7 @@
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { useClock } from '../composables/useClock';
+import { dateIso } from '../utils/entries';
 
 // 自研日期（可选时刻）选择器，替代原生控件；不引入第三方依赖
 const props = defineProps<{
@@ -50,39 +51,59 @@ interface DayCell {
   isToday: boolean;
 }
 
-function toIso(date: Date): string {
-  const month = String(date.getMonth() + 1).padStart(2, '0');
-  const day = String(date.getDate()).padStart(2, '0');
-  return `${date.getFullYear()}-${month}-${day}`;
+function calendarDate(year: number, month: number, day: number): Date {
+  const date = new Date(0);
+  date.setFullYear(year, month, day);
+  date.setHours(0, 0, 0, 0);
+  return date;
 }
 
 const now = useClock();
-const todayIso = computed(() => toIso(new Date(now.value)));
+const todayIso = computed(() => dateIso(new Date(now.value)));
 
 const cells = computed<DayCell[]>(() => {
-  const first = new Date(viewYear.value, viewMonth.value, 1);
+  const first = calendarDate(viewYear.value, viewMonth.value, 1);
   // 周一为每行首列
   const offset = (first.getDay() + 6) % 7;
-  const start = new Date(viewYear.value, viewMonth.value, 1 - offset);
   return Array.from({ length: 42 }, (_, i) => {
-    const date = new Date(start.getFullYear(), start.getMonth(), start.getDate() + i);
+    const date = calendarDate(viewYear.value, viewMonth.value, 1 - offset + i);
+    const iso = dateIso(date);
     return {
-      iso: toIso(date),
+      iso,
       day: date.getDate(),
       inMonth: date.getMonth() === viewMonth.value,
-      isToday: toIso(date) === todayIso.value,
+      isToday: iso === todayIso.value,
     };
   });
 });
 
-const monthLabel = computed(() =>
-  new Intl.DateTimeFormat(locale.value, { year: 'numeric', month: 'long' }).format(
-    new Date(viewYear.value, viewMonth.value, 1),
-  ),
-);
+const yearOptions = computed(() => {
+  const years = Array.from({ length: 181 }, (_, i) => 1920 + i);
+  if (viewYear.value < 1920) years.unshift(viewYear.value);
+  if (viewYear.value > 2100) years.push(viewYear.value);
+  return years;
+});
+
+const monthOptions = computed(() => {
+  const format = new Intl.DateTimeFormat(locale.value, { month: 'short' });
+  return Array.from({ length: 12 }, (_, month) => ({
+    value: month,
+    label: format.format(new Date(2024, month, 1)),
+  }));
+});
+
+function selectYear(event: Event) {
+  const year = Number((event.target as HTMLSelectElement).value);
+  if (Number.isFinite(year)) viewYear.value = year;
+}
+
+function selectMonth(event: Event) {
+  const month = Number((event.target as HTMLSelectElement).value);
+  if (Number.isFinite(month)) viewMonth.value = month;
+}
 
 function shiftMonth(delta: number) {
-  const next = new Date(viewYear.value, viewMonth.value + delta, 1);
+  const next = calendarDate(viewYear.value, viewMonth.value + delta, 1);
   viewYear.value = next.getFullYear();
   viewMonth.value = next.getMonth();
 }
@@ -111,7 +132,7 @@ function nextMondayOffset(): number {
 function applyQuick(offset: number) {
   const date = new Date();
   date.setDate(date.getDate() + offset);
-  emit('update:date', toIso(date));
+  emit('update:date', dateIso(date));
 }
 
 const hour = computed(() => (props.time ?? '09:00').split(':')[0]!);
@@ -203,7 +224,40 @@ function setNow() {
       >
         ‹
       </button>
-      <span class="picker__month">{{ monthLabel }}</span>
+      <div class="picker__ym">
+        <div class="picker__ym-select">
+          <select :value="viewYear" :aria-label="t('config.unit.year')" @change="selectYear">
+            <option v-for="year in yearOptions" :key="year" :value="year">
+              {{ year }}
+            </option>
+          </select>
+          <svg viewBox="0 0 12 12" fill="none" aria-hidden="true">
+            <path
+              d="M2.5 4.5 6 8l3.5-3.5"
+              stroke="currentColor"
+              stroke-width="1.4"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            />
+          </svg>
+        </div>
+        <div class="picker__ym-select">
+          <select :value="viewMonth" :aria-label="t('config.unit.month')" @change="selectMonth">
+            <option v-for="item in monthOptions" :key="item.value" :value="item.value">
+              {{ item.label }}
+            </option>
+          </select>
+          <svg viewBox="0 0 12 12" fill="none" aria-hidden="true">
+            <path
+              d="M2.5 4.5 6 8l3.5-3.5"
+              stroke="currentColor"
+              stroke-width="1.4"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            />
+          </svg>
+        </div>
+      </div>
       <button
         class="picker__nav"
         type="button"
@@ -367,9 +421,48 @@ function setNow() {
   margin-bottom: 8px;
 }
 
-.picker__month {
+.picker__ym {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.picker__ym-select {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+
+.picker__ym-select select {
+  appearance: none;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--ts-text);
   font-size: 13px;
   font-weight: 600;
+  line-height: 1.3;
+  padding: 4px 20px 4px 8px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.picker__ym-select select:hover {
+  background-color: var(--ts-hover);
+  border-color: var(--ts-line);
+}
+
+.picker__ym-select option {
+  background-color: var(--ts-surface);
+  color: var(--ts-text);
+}
+
+.picker__ym-select svg {
+  position: absolute;
+  right: 6px;
+  width: 10px;
+  height: 10px;
+  color: var(--ts-text-2);
+  pointer-events: none;
 }
 
 .picker__nav {

@@ -144,13 +144,13 @@ const arcValueParts = computed(() => {
   position: relative;
   width: 100%;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 144px;
+  grid-template-columns: minmax(0, 1fr) 122px;
   align-items: center;
-  gap: 22px;
-  min-height: 176px;
-  padding: 20px 22px 18px 26px;
+  gap: 18px;
+  min-height: 126px;
+  padding: 14px 20px;
   border: 1px solid var(--ts-line);
-  border-radius: 14px 14px 30px 14px;
+  border-radius: 14px 14px 26px 14px;
   background: var(--ts-focus);
   color: var(--ts-text);
   text-align: left;
@@ -178,7 +178,7 @@ const arcValueParts = computed(() => {
   z-index: 1;
   min-width: 0;
   display: grid;
-  gap: 7px;
+  gap: 4px;
 }
 .feature__eyebrow {
   color: var(--ts-text-2);
@@ -186,9 +186,9 @@ const arcValueParts = computed(() => {
   letter-spacing: 0.12em;
 }
 .feature__name {
-  font-size: 19px;
+  font-size: 18px;
   font-weight: 600;
-  line-height: 1.5;
+  line-height: 1.4;
   overflow-wrap: anywhere;
 }
 .feature__date {
@@ -208,8 +208,8 @@ const arcValueParts = computed(() => {
 .arc {
   position: relative;
   z-index: 1;
-  width: 144px;
-  height: 134px;
+  width: 122px;
+  height: 112px;
   justify-self: end;
   font-variant-numeric: tabular-nums;
 }
@@ -229,12 +229,12 @@ const arcValueParts = computed(() => {
 }
 .arc__number {
   position: absolute;
-  top: 31px;
+  top: 25px;
   left: 50%;
-  width: 70px;
+  width: 64px;
   transform: translateX(-50%);
   text-align: center;
-  font-size: 42px;
+  font-size: 34px;
   line-height: 1;
   font-weight: 400;
   letter-spacing: -0.04em;
@@ -243,19 +243,19 @@ const arcValueParts = computed(() => {
 .arc__number small {
   display: block;
   font-size: 11px;
-  margin-top: 8px;
+  margin-top: 5px;
   letter-spacing: 0;
   color: var(--ts-text-2);
 }
 .arc__number--timed {
-  top: 24px;
-  height: 74px;
+  top: 19px;
+  height: 62px;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 6px;
-  font-size: 23px;
+  gap: 5px;
+  font-size: 20px;
   line-height: 1;
   letter-spacing: -0.02em;
   white-space: nowrap;
@@ -329,6 +329,7 @@ const arcValueParts = computed(() => {
 }
 .feature.feature--standalone:not(.compact) {
   grid-template-columns: minmax(0, 1fr) auto;
+  min-height: 0;
 }
 .tide {
   position: absolute;
@@ -363,35 +364,8 @@ const arcValueParts = computed(() => {
 }
 @media (max-width: 740px) {
   .feature:not(.compact) {
-    grid-template-columns: minmax(0, 1fr) 126px;
     gap: 14px;
     padding-inline: 20px 14px;
-  }
-  .arc {
-    width: 126px;
-    height: 117px;
-  }
-  .arc__number {
-    top: 27px;
-    font-size: 37px;
-  }
-  .arc__number small {
-    margin-top: 7px;
-  }
-  .arc__number--timed {
-    top: 21px;
-    height: 65px;
-    gap: 5px;
-    font-size: 20px;
-  }
-  .arc__number--timed small {
-    margin-top: 0;
-  }
-  .arc__start {
-    left: 8px;
-  }
-  .arc__end {
-    right: 6px;
   }
 }
 @media (max-width: 520px) {

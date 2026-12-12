@@ -238,6 +238,27 @@ textarea.text-input {
 }
 .text-input::placeholder {
   color: var(--ts-text-2);
+  opacity: 0.92;
+}
+.select-wrap {
+  position: relative;
+  min-width: 0;
+}
+.select-wrap select {
+  appearance: none;
+  padding-right: 34px;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+.select-wrap__chevron {
+  position: absolute;
+  right: 12px;
+  top: 50%;
+  width: 12px;
+  height: 12px;
+  transform: translateY(-50%);
+  color: var(--ts-text-2);
+  pointer-events: none;
 }
 .error-notice {
   color: var(--ts-coral);
