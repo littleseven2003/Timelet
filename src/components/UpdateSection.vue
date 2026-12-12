@@ -2,7 +2,7 @@
 import { computed, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { version as appVersion } from '../../package.json';
-import type { AppSettings, UpdateChannel, UpdateMirrorMode } from '../api/settings';
+import type { AppSettings, UpdateChannel } from '../api/settings';
 import { useSettings } from '../composables/useSettings';
 import { useUpdater } from '../composables/useUpdater';
 import {
@@ -115,12 +115,9 @@ function changeChannel(channel: string) {
   void savePreference({ updateChannel: channel as UpdateChannel });
 }
 
-function changeMirror(event: Event) {
-  const select = event.target as HTMLSelectElement;
-  const mode = normalizeMirrorMode(select.value);
-  select.value = normalizeMirrorMode(settings.value.updateMirrorMode);
+function changeMirror(mode: string) {
   if (mode === normalizeMirrorMode(settings.value.updateMirrorMode)) return;
-  void savePreference({ updateMirrorMode: mode as UpdateMirrorMode });
+  void savePreference({ updateMirrorMode: normalizeMirrorMode(mode) });
 }
 
 function ignoreVersion() {
@@ -192,33 +189,17 @@ async function checkNow() {
 
     <div class="settings-row">
       <span>
-        <label for="update-mirror"
-          ><strong>{{ t('settings.updates.mirror') }}</strong></label
-        >
+        <strong id="update-mirror-label">{{ t('settings.updates.mirror') }}</strong>
         <small>{{ t('settings.updates.mirrorDesc') }}</small>
       </span>
-      <div class="select-wrap updates__mirror">
-        <select
-          id="update-mirror"
-          class="text-input"
-          :value="normalizeMirrorMode(settings.updateMirrorMode)"
-          :disabled="preferencesDisabled"
-          @change="changeMirror"
-        >
-          <option v-for="option in mirrorOptions" :key="option.value" :value="option.value">
-            {{ option.label }}
-          </option>
-        </select>
-        <svg class="select-wrap__chevron" viewBox="0 0 12 12" fill="none" aria-hidden="true">
-          <path
-            d="M2.5 4.5 6 8l3.5-3.5"
-            stroke="currentColor"
-            stroke-width="1.4"
-            stroke-linecap="round"
-            stroke-linejoin="round"
-          />
-        </svg>
-      </div>
+      <SegmentedControl
+        class="updates__mirror"
+        :model-value="normalizeMirrorMode(settings.updateMirrorMode)"
+        :options="mirrorOptions"
+        :disabled="preferencesDisabled"
+        aria-labelledby="update-mirror-label"
+        @update:model-value="changeMirror"
+      />
     </div>
 
     <p v-if="mirror" class="update-card__source">
@@ -406,7 +387,22 @@ legend {
   color: var(--ts-text-2);
 }
 .updates__mirror {
-  width: min(235px, 100%);
+  flex: 1 0 100%;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 0;
+  background: transparent;
+}
+.updates__mirror :deep(.seg__item) {
+  flex: 0 0 auto;
+  border-radius: 999px;
+  padding: 6px 10px;
+  font-size: 12px;
+  background: var(--ts-rail);
+}
+.updates__mirror :deep(.seg__item--active) {
+  color: var(--ts-on-button);
+  background: var(--ts-button);
 }
 .update-message {
   margin: 12px 0 0;
@@ -552,8 +548,11 @@ legend {
     gap: 10px;
     padding: 15px 0;
   }
-  .updates__version,
-  .updates__mirror {
+  .updates__mirror :deep(.seg__item) {
+    flex: 1 0 calc(50% - 3px);
+    padding-inline: 6px;
+  }
+  .updates__version {
     justify-content: flex-start;
     width: 100%;
   }
