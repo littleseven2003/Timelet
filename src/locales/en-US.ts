@@ -318,6 +318,11 @@ export default {
     otherNavigation: 'Manage application',
     unsavedTitle: 'Keep your changes?',
     unsavedText: 'There are unsaved changes. Leaving will discard them.',
+    unsavedSaveText: 'Save your changes before leaving?',
+    unsavedInvalidText:
+      'This draft cannot be saved yet. Complete the required fields or discard your changes.',
+    saveAndLeave: 'Save and leave',
+    keepEditing: 'Keep editing',
     discard: 'Discard and leave',
     draftKept: 'Main window opened. Your unsaved edits are preserved.',
     archived: 'Archived',

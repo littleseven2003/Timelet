@@ -9,6 +9,7 @@ import { useStructureClock } from './composables/useStructureClock';
 import { useReminders } from './composables/useReminders';
 import { panelSelection, nextStructureBoundary } from './utils/entries';
 import type { Entry } from './types/entry';
+import FeedbackToast from './components/FeedbackToast.vue';
 import FeaturedEntry from './components/FeaturedEntry.vue';
 import EntryRow from './components/EntryRow.vue';
 import IslandAtmosphere from './components/IslandAtmosphere.vue';
@@ -116,31 +117,28 @@ function closeReminder(id: string) {
         </button>
       </div>
     </header>
-    <div class="panel-scroll">
-      <div v-if="error" class="error-notice" role="alert">
-        <strong>{{ t('common.loadError') }}</strong>
-        <p>{{ error }}</p>
+    <div class="toast-stack">
+      <FeedbackToast v-if="error" :message="error" :title="t('common.loadError')" error>
         <button class="btn" type="button" :disabled="loading" @click="reload">
           {{ t('common.retry') }}
         </button>
-      </div>
-      <div v-if="settingsError" class="error-notice" role="alert">
-        {{ settingsError
-        }}<button class="btn" type="button" @click="retrySettings">{{ t('common.retry') }}</button>
-      </div>
-      <div v-if="reminderError" class="error-notice" role="alert">
-        <strong>{{ t('reminder.actionError') }}</strong>
-        <p>{{ reminderError }}</p>
+      </FeedbackToast>
+      <FeedbackToast v-if="settingsError" :message="settingsError" error>
+        <button class="btn" type="button" @click="retrySettings">{{ t('common.retry') }}</button>
+      </FeedbackToast>
+      <FeedbackToast
+        v-if="reminderError"
+        :message="reminderError"
+        :title="t('reminder.actionError')"
+        error
+      >
         <button class="btn" type="button" :disabled="reminderBusy" @click="reloadReminders">
           {{ t('common.retry') }}
         </button>
-      </div>
-      <div v-if="actionError" class="error-notice" role="alert">
-        {{ actionError
-        }}<button class="btn" type="button" @click="actionError = ''">
-          {{ t('common.dismiss') }}
-        </button>
-      </div>
+      </FeedbackToast>
+      <FeedbackToast v-if="actionError" :message="actionError" error @dismiss="actionError = ''" />
+    </div>
+    <div class="panel-scroll">
       <p v-if="!loaded && !error" class="empty" role="status">{{ t('common.loading') }}</p>
       <div v-else-if="loaded && empty && !error" class="empty">
         <InterfaceSymbol name="now" />
@@ -196,6 +194,7 @@ function closeReminder(id: string) {
 
 <style scoped>
 .panel {
+  --toast-top: 67px;
   position: relative;
   height: 100dvh;
   min-height: 260px;
@@ -257,7 +256,6 @@ function closeReminder(id: string) {
   flex: 1;
   overflow-y: auto;
   padding: 5px 14px 10px;
-  scrollbar-width: thin;
   min-height: 0;
 }
 .panel-group {
