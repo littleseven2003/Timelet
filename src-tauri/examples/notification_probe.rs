@@ -64,8 +64,7 @@ fn main() {
             app.set_menu(Menu::with_items(app, &[&submenu])?)?;
             let tray_menu = Menu::with_items(app, &[&permission, &request, &send, &snapshot, &remove, &hide, &dock, &restore, &quit])?;
             tauri::tray::TrayIconBuilder::new()
-                .icon(tauri::include_image!("icons/tray.png"))
-                .icon_as_template(true)
+                .icon_templated(tauri::include_image!("icons/tray.png"))
                 .tooltip("Timelet 通知验证")
                 .menu(&tray_menu)
                 .build(app)?;
