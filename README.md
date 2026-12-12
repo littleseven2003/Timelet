@@ -1,54 +1,104 @@
-# Timelet（时屿）
+<p align="center">
+  <img src="src/assets/app-icon.png" alt="" width="92" />
+</p>
+<h1 align="center">Timelet · 时屿</h1>
+<p align="center">时屿是 Mac 菜单栏里的日期和提醒工具。点一下，就能看到离旅行还有几天、写日记坚持了多久，以及今天几点还书。</p>
+<p align="center">
+  <a href="https://github.com/littleseven2003/Timelet/releases/tag/v0.1.0"><img src="https://img.shields.io/badge/版本-v0.1.0-30778A" alt="版本 v0.1.0" /></a>
+  <img src="https://img.shields.io/badge/macOS-Apple%20Silicon-48796E" alt="适用于 Apple 芯片 Mac" />
+  <a href="LICENSE"><img src="https://img.shields.io/badge/许可-GPL--3.0-586975" alt="GPL-3.0 许可证" /></a>
+  <a href="https://github.com/littleseven2003/Timelet/actions/workflows/windows-build.yml"><img src="https://github.com/littleseven2003/Timelet/actions/workflows/windows-build.yml/badge.svg?branch=main" alt="macOS 安装包构建状态" /></a>
+</p>
+<p align="center">
+  <a href="https://github.com/littleseven2003/Timelet/releases/download/v0.1.0/Timelet-0.1.0-macos-arm64.dmg"><img src="https://img.shields.io/badge/下载%20Mac%20版-DMG-126D86?style=for-the-badge" alt="下载 Mac 版安装包" /></a>
+</p>
 
-时屿常驻 macOS 菜单栏或 Windows 系统托盘。点击图标打开快捷面板，查看倒数日、正数日和提醒。
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/main-dark.png" />
+  <img src="docs/images/main-light.png" alt="时屿主窗口：距海岛旅行还有 12 天，归还图书的时间是 17:30，航海日记已写了 38 天。" width="1080" />
+</picture>
 
-## 使用说明
+## 下载与安装
 
-1. 从快捷面板「打开主窗口」，新建倒数日（距目标日）、正数日（从起始日计时）或提醒（指定日期与时刻）。「套用模板」可用项目节点、纪念日或发薪提醒预填草稿，检查后再创建。
-2. 给倒数日加上时刻，或创建提醒，即可按每天、周一至周五、每周、每月或每年循环。开启条目的系统通知后，可在「更多选项」添加倒数日提前 7 天和 1 天通知，或正数日每周年、每满 100 天的里程碑。
-3. 在侧栏管理分组，在编辑器「更多选项」中分配条目。工具栏可搜索、切换「列表 / 时线」，两种视图共用筛选条件。条目可置顶、手动排序、归档或设为唯一的近屿。
-4. 在「设置 → 菜单栏 / 系统托盘」选择仅图标、最近更新的条目或指定条目。macOS 的数字在菜单栏图标旁显示，Windows 的代码使用悬停提示，恢复 Windows 工作后再实机验证。归档或删除指定条目会回到仅图标。
-5. 在 macOS 应用内前往「设置 → 提醒与通知」请求系统权限。曾拒绝授权时，可从该页打开系统通知设置重新开启。授权后还需开启条目的「系统通知」，模板默认保持关闭。提醒支持完成本次、稍后提醒和全局暂停。
-6. 在「设置 → 备份与恢复」导出 JSON，也可选中备份预览合并或替换。合并保留现有同 ID 条目及本地设置，替换按备份恢复数据和设置。确认时先保存可重新导入的回退备份，再更新数据。可从同页打开备份文件夹。JSON 含明文数据，请妥善保管。
+当前版本适用于 **Apple 芯片的 Mac**。不确定机型时，点左上角苹果菜单 →「关于本机」，查看「芯片」一栏。Intel Mac 暂无现成安装包，Windows 版仍在计划中。
 
-设置还可调整面板条目数量、切换浅色或深色主题、开启自启，以及隐藏 Dock 图标并保留菜单栏入口。
+1. 打开 [v0.1.0 下载页](https://github.com/littleseven2003/Timelet/releases/tag/v0.1.0)，在 **Assets（下载文件）** 中点 `Timelet-0.1.0-macos-arm64.dmg`。
+2. 双击下载好的文件，把 **Timelet** 图标拖进 **Applications（应用程序）** 文件夹。打开「应用程序」，双击 Timelet。
+3. 点击屏幕顶部菜单栏里的时屿图标，就能打开快捷面板。
 
-数据保存在本机，无需账号。存储版本 2 或 3 的文件通过校验后迁移至版本 4，并保留原始文件的独立迁移备份。界面目前使用中文，关于页文案同步维护中英文资源。
+<details>
+<summary>首次打开时，Mac 提示无法验证开发者，怎么办？</summary>
 
-> 当前开发版本为 `0.1.0`。P3 与 P4-1（备份恢复）、P4-2（条目模板）已合入 `main`。本轮发布准备覆盖 macOS Apple Silicon 的本地工程检查及安装包校验。公网发布、付费签名及公证、Windows 恢复后的实机验收均由维护者另行安排。详见[设计文档](docs/DESIGN.md)、[演进计划](docs/EVOLUTION_PLAN.md)和[验收记录](docs/VALIDATION.md)。
+当前安装包尚未使用 Apple 的开发者分发签名，也未经 Apple 公证。如果你确认文件来自上面的项目下载页，并决定继续使用，先关闭提示，再到苹果菜单 →「系统设置」→「隐私与安全性」。找到关于 Timelet 的提示，点「仍要打开」，按系统提示确认。不同 macOS 版本的按钮名称略有差异。[Apple 操作说明](https://support.apple.com/zh-cn/guide/mac-help/mh40616/mac)
 
-## 开发
+</details>
 
-与 CI 一致的开发环境使用 Node.js 24、pnpm 11.9.0 和 Rust stable。贡献流程见 [Git 协作规范](docs/GIT_WORKFLOW.md)。
+## 记下第一件事
+
+在快捷面板点右上角的 **＋**，选一种条目，填好名称和日期。选「提醒」时还要填具体时间。
+
+| 你想知道什么       | 选哪一种   | 试着记一笔                                  |
+| ------------------ | ---------- | ------------------------------------------- |
+| 离出发还有几天？   | **倒数日** | 记下旅行出发日，每天看剩余天数。            |
+| 这件事坚持多久了？ | **正数日** | 填入第一次写日记的日期，从那天开始计数。    |
+| 到点该做什么？     | **提醒**   | 记下还书日期和下午 5:30，打开「系统通知」。 |
+
+**重复发生的事只需记一次。** 例如，每年的生日只填日期，选择「每年」重复。当天会显示「就是今天」，次日再开始倒数。只填日期的倒数日支持每周、每月或每年重复。加上时刻的倒数日和提醒，还可以选每天或周一至周五。
+
+## 从菜单栏看今天
+
+<p align="center">
+  <img src="docs/images/panel.png" alt="菜单栏快捷面板，最上方是海岛旅行，下方列出还书提醒和写日记的天数" width="320" />
+</p>
+
+- **看最挂念的一件事。** 把旅行设为「近屿」，它就会出现在面板最上方。在「设置 → 菜单栏 / 系统托盘」里还可以让菜单栏图标旁直接显示剩余时间。
+- **忙完再处理提醒。** 到点后，在时屿里完成本次提醒，或选 5、10、30 分钟后再提醒。开会时可以暂停全部提醒，结束后再恢复。
+- **找以前记的日子。** 点面板底部的「打开主窗口」，按名称搜索、按分组筛选，或切到「时线」按日期浏览。
+
+## 常见问题
+
+<details>
+<summary>数据保存在哪里？需要账号吗？</summary>
+
+时屿把条目和设置保存在这台 Mac 上，无需注册。想查看文件时，打开访达，选择「前往 → 前往文件夹」，粘贴 `~/Library/Application Support/com.littleseven.timelet/`，再按回车。
+
+</details>
+
+<details>
+<summary>换电脑时，怎样带走记录？</summary>
+
+在旧电脑打开「设置 → 备份与恢复」，点「导出数据」，把保存的 JSON 备份文件复制到新电脑。在新电脑上的同一页点「选择备份…」，预览后再确认。「合并」会保留本机已有的条目和设置，补上新条目。「替换」会按备份恢复条目、分组和设置。导入前，时屿会自动留下一份备份，可从「打开备份文件夹」找到。备份里的文字可以直接读取，请妥善保管。
+
+</details>
+
+<details>
+<summary>到了时间，为什么没收到通知？</summary>
+
+打开「设置 → 提醒与通知」，点「请求通知权限」并允许。如果之前拒绝过，点「打开系统通知设置」，找到 Timelet 并开启通知。再打开对应条目，确认「系统通知」已开启，特别是从模板创建的条目。到点时请保持时屿运行，并确认提醒未暂停。
+
+</details>
+
+<details>
+<summary>能用深色模式或英文界面吗？</summary>
+
+在「设置」的「外观主题」中可选浅色、深色，或跟随系统。v0.1.0 的界面使用简体中文。项目已预留英文翻译，目前应用内没有语言切换选项。
+
+</details>
+
+<details>
+<summary>开发者说明 · 本地运行、检查与打包</summary>
+
+使用 Node.js 24、pnpm 11.9.0 与 Rust stable。在 macOS 上安装 Xcode Command Line Tools 后，从项目根目录运行：
 
 ```bash
-pnpm install --frozen-lockfile # 按锁文件安装前端依赖
-pnpm tauri dev      # 本地开发调试
-pnpm tauri build    # 构建当前平台安装包
-pnpm check:desktop # 同步当前平台特性并验证桌面调试编译（不打包）
-pnpm lint           # 前端代码检查
-pnpm test          # 前端逻辑回归
+pnpm install --frozen-lockfile
+pnpm tauri dev     # 本地调试
+pnpm check:desktop # 检查桌面端编译
+pnpm lint          # 检查前端代码
+pnpm test          # 运行前端测试
+pnpm bundle:mac    # 在 Mac 上生成安装包
 ```
 
-## 本地打包
+设计与维护资料见[产品设计](docs/DESIGN.md)、[演进计划](docs/EVOLUTION_PLAN.md)、[验收记录](docs/VALIDATION.md)和[协作规范](docs/GIT_WORKFLOW.md)。
 
-macOS 需 Xcode Command Line Tools；Windows 需 MSVC C++ 构建工具、Windows SDK、Rust MSVC 工具链与 WebView2。依赖需事先安装，不通过本项目脚本修改系统环境。跨平台检出后，先运行对应的 Tauri 开发或构建命令，使其同步当前平台的 Cargo 特性，再单独运行 Cargo 测试与 Clippy；直接使用另一平台留下的清单可能触发特性一致性错误。
-
-| 执行环境 | 命令                  | 产物                                                                                                 |
-| -------- | --------------------- | ---------------------------------------------------------------------------------------------------- |
-| macOS    | `pnpm bundle:mac`     | `src-tauri/target/release/bundle/macos/Timelet.app` 与 `Timelet-0.1.0-macos-arm64.dmg`（按当前架构） |
-| Windows  | `pnpm bundle:windows` | `Timelet-0.1.0-windows-x64-setup.exe`（NSIS 安装向导可选当前用户或所有用户）                         |
-
-macOS 命令按本机构架构建，当前 Apple Silicon 产物不是 Intel/Universal 包（可通过 `node scripts/bundle-desktop.mjs macos-x64` 构建 Intel 包）。最低系统声明为 macOS 12.0，仍需对应旧系统实测。打包命令使用 Cargo 锁文件，并明确跳过分发签名；本地运行的临时签名不等于 Developer ID 签名或公证，不能承诺下载到其他设备后可直接通过系统安全检查。
-
-Apple Silicon 本机可运行 `hdiutil verify src-tauri/target/release/bundle/dmg/Timelet-0.1.0-macos-arm64.dmg` 校验磁盘映像。用户安装、升级、重启、自启和通知权限需在正式分发配置下另行验收。
-
-Windows 安装界面为简体中文，采用单包 NSIS 向导（`installMode: "both"`），安装时可按需选择“仅为当前用户安装”或“为所有用户安装”（选择所有用户时自动请求 UAC）。普通环境推荐安装到当前用户目录；需要切换安装范围时请先卸载原安装，默认不删除应用数据。安装、更新或卸载时如果 Timelet 正在运行，安装程序会先提示关闭。缺少 WebView2 时需要联网下载并安装运行时；Windows ARM 上的 x64 仿真测试与原生 ARM64（`node scripts/bundle-desktop.mjs windows-arm64`）验收分别记录。
-
-“macOS 安装包构建”工作流当前执行 macOS arm64 检查和打包，本地仍可使用 Windows 单包构建命令。参见 [工作流与触发条件](docs/GIT_WORKFLOW.md#2-分支规范)。
-
-登录 GitHub 后在 Actions 运行详情核对提交号及结果，从 Artifacts 下载 `Timelet-macos-arm64-…`。下载项包含 DMG、保留权限的 APP 归档及 `SHA256SUMS.txt`，保留 7 天。产物用于验证，正式安装包、发布签名与完整桌面验收仍待完成。
-
-## 许可证
-
-[GPL-3.0](./LICENSE)
+</details>
