@@ -440,16 +440,27 @@ defineExpose({ submit: () => form.value?.requestSubmit() });
       </div>
       <div v-if="draft.entryType !== 'elapsed'" class="field frequency-field">
         <label for="entry-repeat">{{ t('config.fieldRepeat') }}</label>
-        <select
-          id="entry-repeat"
-          class="text-input frequency-select"
-          :value="draft.repeat ?? 'none'"
-          @change="changeRepeat"
-        >
-          <option v-for="option in repeats" :key="option.value" :value="option.value">
-            {{ option.label }}
-          </option>
-        </select>
+        <div class="select-wrap">
+          <select
+            id="entry-repeat"
+            class="text-input"
+            :value="draft.repeat ?? 'none'"
+            @change="changeRepeat"
+          >
+            <option v-for="option in repeats" :key="option.value" :value="option.value">
+              {{ option.label }}
+            </option>
+          </select>
+          <svg class="select-wrap__chevron" viewBox="0 0 12 12" fill="none" aria-hidden="true">
+            <path
+              d="M2.5 4.5 6 8l3.5-3.5"
+              stroke="currentColor"
+              stroke-width="1.4"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            />
+          </svg>
+        </div>
         <small v-if="notificationOn && draft.repeat === 'workday'">{{
           t('reminder.repeatHint')
         }}</small
@@ -537,9 +548,9 @@ defineExpose({ submit: () => form.value?.requestSubmit() });
         /></label>
         <label class="inline-field"
           ><span>{{ t('config.fieldNearIsle') }}</span
-          ><ToggleSwitch v-model="nearIsle"
+          ><ToggleSwitch v-model="nearIsle" aria-describedby="entry-near-isle-hint"
         /></label>
-        <small class="option-hint">
+        <small id="entry-near-isle-hint" class="option-hint">
           {{
             nearIsle && nearIsleReplacement
               ? t('config.nearIsleReplaceHint', { name: nearIsleReplacement })
@@ -559,20 +570,32 @@ defineExpose({ submit: () => form.value?.requestSubmit() });
         </div>
         <div v-if="groups.length || missingGroup" class="field">
           <label for="entry-group">{{ t('config.fieldGroup') }}</label>
-          <select
-            id="entry-group"
-            class="text-input group-select"
-            :value="draft.groupId ?? ''"
-            @change="changeGroup"
-          >
-            <option value="">{{ t('config.noGroup') }}</option>
-            <option v-if="missingGroup" :value="draft.groupId" disabled>
-              {{ t('config.groupRemoved') }}
-            </option>
-            <option v-for="group in groups" :key="group.id" :value="group.id">
-              {{ group.name }}
-            </option>
-          </select>
+          <div class="select-wrap">
+            <select
+              id="entry-group"
+              class="text-input"
+              :value="draft.groupId ?? ''"
+              :title="groups.find((group) => group.id === draft.groupId)?.name"
+              @change="changeGroup"
+            >
+              <option value="">{{ t('config.noGroup') }}</option>
+              <option v-if="missingGroup" :value="draft.groupId" disabled>
+                {{ t('config.groupRemoved') }}
+              </option>
+              <option v-for="group in groups" :key="group.id" :value="group.id">
+                {{ group.name }}
+              </option>
+            </select>
+            <svg class="select-wrap__chevron" viewBox="0 0 12 12" fill="none" aria-hidden="true">
+              <path
+                d="M2.5 4.5 6 8l3.5-3.5"
+                stroke="currentColor"
+                stroke-width="1.4"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              />
+            </svg>
+          </div>
         </div>
       </details>
     </fieldset>
@@ -620,13 +643,15 @@ fieldset {
 }
 .field {
   display: grid;
-  gap: 9px;
-  margin-bottom: 20px;
-  font-size: 12px;
+  gap: 7px;
+  margin-bottom: 18px;
+  font-size: 13px;
 }
 .field > span,
 .field > label {
-  color: var(--ts-text-2);
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--ts-text);
 }
 .title-input {
   font-size: 18px;
@@ -641,10 +666,11 @@ fieldset {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  font-size: 12px;
+  font-size: 13px;
+  font-weight: 500;
   gap: 12px;
-  padding: 7px 0;
-  color: var(--ts-text-2);
+  padding: 6px 0;
+  color: var(--ts-text);
 }
 .date-button {
   display: flex;
@@ -661,10 +687,6 @@ fieldset {
 }
 .date-button:hover:not(:disabled) {
   background: var(--ts-hover);
-}
-.frequency-select,
-.group-select {
-  cursor: pointer;
 }
 .semantic-preview {
   display: flex;
@@ -708,16 +730,17 @@ summary {
 .more .field {
   margin-top: 16px;
 }
-.frequency-field small,
-.more small,
+.field small,
 .option-hint,
 .field-hint {
+  font-size: 11.5px;
+  font-weight: 400;
   color: var(--ts-text-2);
-  line-height: 1.6;
+  line-height: 1.5;
 }
 .option-hint {
   display: block;
-  margin: -2px 0 8px;
+  margin: 0 0 12px;
 }
 .editor-actions {
   display: flex;

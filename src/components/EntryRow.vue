@@ -144,6 +144,12 @@ const status = computed(() => {
 .entry-row:last-child {
   border-bottom: 0;
 }
+.entry-row.expanded {
+  background: var(--ts-focus);
+  border: 1px solid var(--ts-line);
+  border-radius: 12px;
+  margin-block: 6px;
+}
 .entry-row__summary {
   width: 100%;
   display: flex;
@@ -153,13 +159,16 @@ const status = computed(() => {
   background: transparent;
   color: var(--ts-text);
   text-align: left;
-  padding: 16px 7px;
+  padding: 15px 10px;
   cursor: pointer;
-  border-radius: 8px;
+  border-radius: 10px;
 }
-.entry-row__summary:hover,
-.expanded .entry-row__summary {
+.entry-row:not(.expanded) .entry-row__summary:hover {
   background: var(--ts-hover);
+}
+.entry-row.expanded.compact {
+  border-radius: 10px;
+  margin-block: 3px;
 }
 .entry-row__symbol {
   color: var(--ts-blue);
@@ -214,7 +223,9 @@ const status = computed(() => {
   color: var(--ts-coral);
 }
 .entry-row__detail {
-  padding: 2px 9px 13px 41px;
+  margin: 0 12px 10px 41px;
+  padding-top: 8px;
+  border-top: 1px solid var(--ts-line);
 }
 .entry-row__note {
   white-space: pre-wrap;
@@ -229,7 +240,8 @@ const status = computed(() => {
   margin-left: auto;
 }
 .compact .entry-row__detail {
-  padding-inline-start: 30px;
+  margin: 0 8px 8px 30px;
+  padding-top: 6px;
 }
 .compact .entry-row__summary {
   display: grid;
