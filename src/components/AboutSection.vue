@@ -1,11 +1,22 @@
 <script setup lang="ts">
-import { ref } from 'vue';
+import { computed, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { openUrl } from '@tauri-apps/plugin-opener';
 import appIcon from '../assets/app-icon.png';
 import { version } from '../../package.json';
+import { useSettings } from '../composables/useSettings';
+import { useUpdater } from '../composables/useUpdater';
+import { isUpdateIgnored } from '../utils/updater';
 
+const emit = defineEmits<{ openUpdates: [] }>();
 const { t } = useI18n();
+const { settings } = useSettings();
+const { currentVersion, update } = useUpdater();
+const updateVersion = computed(() =>
+  isUpdateIgnored(update.value, settings.value.ignoredUpdateVersion)
+    ? undefined
+    : update.value?.version,
+);
 const sourceUrl = 'https://github.com/littleseven2003/Timelet';
 const sourceError = ref(false);
 const guide = ['entries', 'schedule', 'organize', 'display', 'backup', 'notifications'] as const;
@@ -26,7 +37,7 @@ async function openSource() {
       <img class="about__icon" :src="appIcon" alt="" />
       <div>
         <div class="about__name">{{ t('about.name') }}</div>
-        <div class="about__wordmark">v{{ version }} · GPL-3.0</div>
+        <div class="about__wordmark">v{{ currentVersion ?? version }} · GPL-3.0</div>
       </div>
     </div>
 
@@ -37,6 +48,18 @@ async function openSource() {
       <ul class="about__guide">
         <li v-for="topic in guide" :key="topic">{{ t(`about.${topic}`) }}</li>
       </ul>
+    </div>
+
+    <div class="about__block">
+      <h2 class="about__heading">{{ t('about.updatesHeading') }}</h2>
+      <p>{{ t('about.updatesBody') }}</p>
+      <button class="btn about__action" type="button" @click="emit('openUpdates')">
+        {{
+          updateVersion
+            ? t('about.updateAvailable', { version: updateVersion })
+            : t('about.openUpdates')
+        }}
+      </button>
     </div>
 
     <div class="about__block">
@@ -114,5 +137,10 @@ async function openSource() {
   align-self: flex-start;
   color: var(--ts-blue);
   font-size: 13px;
+}
+
+.about__action {
+  align-self: flex-start;
+  margin-top: 10px;
 }
 </style>

@@ -2,8 +2,13 @@
 import { ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 
-const props = defineProps<{ message: string; error?: boolean; title?: string }>();
-const emit = defineEmits<{ dismiss: [] }>();
+const props = defineProps<{
+  message: string;
+  error?: boolean;
+  title?: string;
+  interactive?: boolean;
+}>();
+const emit = defineEmits<{ dismiss: []; activate: [] }>();
 const { t } = useI18n();
 const dismissed = ref(false);
 
@@ -19,8 +24,21 @@ function dismiss() {
 </script>
 
 <template>
-  <div v-if="!dismissed" class="toast" :class="{ 'toast--error': error }">
-    <div class="toast__message" :role="error ? 'alert' : 'status'">
+  <div
+    v-if="!dismissed"
+    class="toast"
+    :class="{ 'toast--error': error, 'toast--interactive': interactive }"
+  >
+    <button
+      v-if="interactive"
+      type="button"
+      class="toast__message toast__message--button"
+      @click="emit('activate')"
+    >
+      <strong v-if="title">{{ title }}</strong>
+      <span>{{ message }}</span>
+    </button>
+    <div v-else class="toast__message" :role="error ? 'alert' : 'status'">
       <strong v-if="title">{{ title }}</strong>
       <span>{{ message }}</span>
     </div>
@@ -56,6 +74,21 @@ function dismiss() {
   max-height: 5em;
   overflow: auto;
   overflow-wrap: anywhere;
+}
+.toast__message--button {
+  display: block;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  line-height: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+.toast--interactive .toast__message--button:hover {
+  text-decoration: underline;
+  text-underline-offset: 2px;
 }
 .toast__message strong {
   display: block;
