@@ -2,88 +2,135 @@
   <img src="src/assets/app-icon.png" alt="" width="92" />
 </p>
 <h1 align="center">Timelet · 时屿</h1>
-<p align="center">时屿是 Mac 菜单栏里的日期和提醒工具。点一下，就能看到离旅行还有几天、写日记坚持了多久，以及今天几点还书。</p>
+<p align="center">在 Mac 菜单栏里看倒数日、记录坚持的天数，也让时屿在约定的时刻提醒你。</p>
 <p align="center">
   <a href="https://github.com/littleseven2003/Timelet/releases/tag/v0.1.0"><img src="https://img.shields.io/badge/版本-v0.1.0-30778A" alt="版本 v0.1.0" /></a>
   <img src="https://img.shields.io/badge/macOS-Apple%20Silicon-48796E" alt="适用于 Apple 芯片 Mac" />
-  <a href="LICENSE"><img src="https://img.shields.io/badge/许可-GPL--3.0-586975" alt="GPL-3.0 许可证" /></a>
-  <a href="https://github.com/littleseven2003/Timelet/actions/workflows/windows-build.yml"><img src="https://github.com/littleseven2003/Timelet/actions/workflows/windows-build.yml/badge.svg?branch=main" alt="macOS 安装包构建状态" /></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/许可-GPL--3.0-267575" alt="GPL-3.0 许可证" /></a>
 </p>
 <p align="center">
   <a href="https://github.com/littleseven2003/Timelet/releases/download/v0.1.0/Timelet-0.1.0-macos-arm64.dmg"><img src="https://img.shields.io/badge/下载%20Mac%20版-DMG-126D86?style=for-the-badge" alt="下载 Mac 版安装包" /></a>
 </p>
+
+<p align="center">
+  <a href="#下载与安装">下载安装</a> ·
+  <a href="#核心亮点">核心亮点</a> ·
+  <a href="#主界面">主界面</a> ·
+  <a href="#快捷面板">快捷面板</a> ·
+  <a href="#常见问题">常见问题</a>
+</p>
+
+<hr />
+
+## 核心亮点
+
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <h3>倒数日 · 正数日 · 提醒</h3>
+      <p><strong>一眼看清还有多久、过了几天、几点该做。</strong></p>
+      <p>给旅行设倒数日，从第一篇日记开始正数，给还书定个提醒。</p>
+    </td>
+    <td width="50%" valign="top">
+      <h3>快捷面板与近屿</h3>
+      <p><strong>点一下菜单栏，就能看到最挂念的日子。</strong></p>
+      <p>把旅行设为「近屿」，它就会出现在快捷面板最上方。</p>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <h3>系统通知</h3>
+      <p><strong>到点收到 Mac 通知，忙时可以稍后处理。</strong></p>
+      <p>在时屿里选 5、10 或 30 分钟后再提醒，也可以在开会时暂停全部提醒。</p>
+    </td>
+    <td width="50%" valign="top">
+      <h3>本地存储与备份</h3>
+      <p><strong>记录留在自己的 Mac，换机也能带走。</strong></p>
+      <p>无需账号，在设置里导出 JSON 备份，再到新电脑上预览并导入。</p>
+    </td>
+  </tr>
+</table>
+
+## 主界面
+
+**所有日子都在这里。** 按名称搜索、按分组筛选，或切到「时线」按日期浏览。
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/main-dark.png" />
   <img src="docs/images/main-light.png" alt="时屿主窗口：距海岛旅行还有 12 天，归还图书的时间是 17:30，航海日记已写了 38 天。" width="1080" />
 </picture>
 
+## 快捷面板
+
+<table>
+  <tr>
+    <td width="42%" align="center" valign="middle">
+      <img src="docs/images/panel.png" alt="快捷面板顶部是海岛旅行，下方列出还书提醒和写日记的天数" width="320" />
+    </td>
+    <td valign="middle">
+      <p><strong>看近屿。</strong>点菜单栏图标看置顶的日子。想直接看到剩余时间，可在「设置 → 菜单栏 / 系统托盘」中开启显示。</p>
+      <p><strong>记一件事。</strong>点右上角的「＋」，选条目类型并填好名称和日期。创建提醒时再选具体时间。</p>
+      <p><strong>找一条记录。</strong>点底部的「打开主窗口」，就能在全部条目中搜索。</p>
+    </td>
+  </tr>
+</table>
+
 ## 下载与安装
 
-当前版本适用于 **Apple 芯片的 Mac**。不确定机型时，点左上角苹果菜单 →「关于本机」，查看「芯片」一栏。Intel Mac 暂无现成安装包，Windows 版仍在计划中。
+1. 下载 [Timelet 0.1.0 安装包（DMG）](https://github.com/littleseven2003/Timelet/releases/download/v0.1.0/Timelet-0.1.0-macos-arm64.dmg)。
+2. 双击 DMG，把 **Timelet** 拖进 **Applications（应用程序）** 文件夹。
+3. 从「应用程序」打开 **Timelet**，点击屏幕顶部的菜单栏图标。
 
-1. 打开 [v0.1.0 下载页](https://github.com/littleseven2003/Timelet/releases/tag/v0.1.0)，在 **Assets（下载文件）** 中点 `Timelet-0.1.0-macos-arm64.dmg`。
-2. 双击下载好的文件，把 **Timelet** 图标拖进 **Applications（应用程序）** 文件夹。打开「应用程序」，双击 Timelet。
-3. 点击屏幕顶部菜单栏里的时屿图标，就能打开快捷面板。
+> [!NOTE]
+> 当前安装包适用于 **Apple 芯片的 Mac**。点左上角苹果菜单 →「关于本机」，查看「芯片」一栏。Intel Mac 暂无现成安装包，Windows 版仍在计划中。
 
-<details>
-<summary>首次打开时，Mac 提示无法验证开发者，怎么办？</summary>
-
-当前安装包尚未使用 Apple 的开发者分发签名，也未经 Apple 公证。如果你确认文件来自上面的项目下载页，并决定继续使用，先关闭提示，再到苹果菜单 →「系统设置」→「隐私与安全性」。找到关于 Timelet 的提示，点「仍要打开」，按系统提示确认。不同 macOS 版本的按钮名称略有差异。[Apple 操作说明](https://support.apple.com/zh-cn/guide/mac-help/mh40616/mac)
-
-</details>
-
-## 记下第一件事
-
-在快捷面板点右上角的 **＋**，选一种条目，填好名称和日期。选「提醒」时还要填具体时间。
-
-| 你想知道什么       | 选哪一种   | 试着记一笔                                  |
-| ------------------ | ---------- | ------------------------------------------- |
-| 离出发还有几天？   | **倒数日** | 记下旅行出发日，每天看剩余天数。            |
-| 这件事坚持多久了？ | **正数日** | 填入第一次写日记的日期，从那天开始计数。    |
-| 到点该做什么？     | **提醒**   | 记下还书日期和下午 5:30，打开「系统通知」。 |
-
-**重复发生的事只需记一次。** 例如，每年的生日只填日期，选择「每年」重复。当天会显示「就是今天」，次日再开始倒数。只填日期的倒数日支持每周、每月或每年重复。加上时刻的倒数日和提醒，还可以选每天或周一至周五。
-
-## 从菜单栏看今天
-
-<p align="center">
-  <img src="docs/images/panel.png" alt="菜单栏快捷面板，最上方是海岛旅行，下方列出还书提醒和写日记的天数" width="320" />
-</p>
-
-- **看最挂念的一件事。** 把旅行设为「近屿」，它就会出现在面板最上方。在「设置 → 菜单栏 / 系统托盘」里还可以让菜单栏图标旁直接显示剩余时间。
-- **忙完再处理提醒。** 到点后，在时屿里完成本次提醒，或选 5、10、30 分钟后再提醒。开会时可以暂停全部提醒，结束后再恢复。
-- **找以前记的日子。** 点面板底部的「打开主窗口」，按名称搜索、按分组筛选，或切到「时线」按日期浏览。
+> [!TIP]
+> **首次打开时提示无法验证开发者？** 当前安装包未经 Apple 开发者分发签名和公证。确认文件来自本项目的发布页并决定继续后，关闭提示，前往「系统设置 → 隐私与安全性」，找到 Timelet，点「仍要打开」并按提示确认。[Apple 操作说明](https://support.apple.com/zh-cn/guide/mac-help/mh40616/mac)
 
 ## 常见问题
 
 <details>
+<summary>生日和工作日提醒需要每次重新设置吗？</summary>
+
+**设置一次重复规则即可。** 生日可选「每年」重复，当天显示「就是今天」，次日开始下一轮倒数。只填日期的倒数日支持每周、每月或每年重复。指定时刻的倒数日和提醒还可选每天或周一至周五。
+
+</details>
+
+<details>
 <summary>数据保存在哪里？需要账号吗？</summary>
 
-时屿把条目和设置保存在这台 Mac 上，无需注册。想查看文件时，打开访达，选择「前往 → 前往文件夹」，粘贴 `~/Library/Application Support/com.littleseven.timelet/`，再按回车。
+**条目和设置保存在本机，无需账号。** 在访达选择「前往 → 前往文件夹」，输入 `~/Library/Application Support/com.littleseven.timelet/` 即可查看。
 
 </details>
 
 <details>
 <summary>换电脑时，怎样带走记录？</summary>
 
-在旧电脑打开「设置 → 备份与恢复」，点「导出数据」，把保存的 JSON 备份文件复制到新电脑。在新电脑上的同一页点「选择备份…」，预览后再确认。「合并」会保留本机已有的条目和设置，补上新条目。「替换」会按备份恢复条目、分组和设置。导入前，时屿会自动留下一份备份，可从「打开备份文件夹」找到。备份里的文字可以直接读取，请妥善保管。
+**在旧电脑导出备份，再到新电脑导入。** 打开「设置 → 备份与恢复」，点「导出数据」。把 JSON 文件复制到新电脑，在同一页点「选择备份…」，预览后确认。
+
+- **合并**会保留本机条目和设置，补上新条目。
+- **替换**会按备份恢复条目、分组和设置。导入前时屿会自动备份，可点「打开备份文件夹」查看。
 
 </details>
+
+> [!IMPORTANT]
+> **备份文件里的文字可以直接读取。** 请把导出的 JSON 保存在只有你或受信任的人能访问的位置。
 
 <details>
 <summary>到了时间，为什么没收到通知？</summary>
 
-打开「设置 → 提醒与通知」，点「请求通知权限」并允许。如果之前拒绝过，点「打开系统通知设置」，找到 Timelet 并开启通知。再打开对应条目，确认「系统通知」已开启，特别是从模板创建的条目。到点时请保持时屿运行，并确认提醒未暂停。
+**确认时屿正在运行、提醒未暂停，再检查两处通知开关。** 在「设置 → 提醒与通知」点「请求通知权限」，此前拒绝过可点「打开系统通知设置」为 Timelet 开启通知。然后打开对应条目，确认已启用「系统通知」。
 
 </details>
 
 <details>
 <summary>能用深色模式或英文界面吗？</summary>
 
-在「设置」的「外观主题」中可选浅色、深色，或跟随系统。v0.1.0 的界面使用简体中文。项目已预留英文翻译，目前应用内没有语言切换选项。
+**支持浅色、深色和跟随系统，当前界面为简体中文。** 在「设置 → 外观主题」选择主题。v0.1.0 尚未提供语言切换选项。
 
 </details>
+
+<hr />
 
 <details>
 <summary>开发者说明 · 本地运行、检查与打包</summary>
