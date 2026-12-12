@@ -16,6 +16,10 @@ const settings = ref<AppSettings>({
   theme: 'system',
   panelLimit: 6,
   trayDisplay: { mode: 'icon' },
+  updateChannel: 'stable',
+  autoCheckUpdates: true,
+  updateMirrorMode: 'auto',
+  ignoredUpdateVersion: null,
 });
 const loaded = ref(false);
 const loadError = ref('');

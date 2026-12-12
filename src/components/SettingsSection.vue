@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { disable, enable, isEnabled } from '@tauri-apps/plugin-autostart';
 import { useSettings } from '../composables/useSettings';
@@ -18,6 +18,29 @@ import { importCounts, readBackup, type ImportPreview, type ImportStrategy } fro
 import FeedbackToast from './FeedbackToast.vue';
 import SegmentedControl from './SegmentedControl.vue';
 import ToggleSwitch from './ToggleSwitch.vue';
+import UpdateSection from './UpdateSection.vue';
+
+const props = defineProps<{ focusUpdates?: number }>();
+const emit = defineEmits<{ focusedUpdates: [] }>();
+const updatesAnchor = ref<HTMLElement>();
+let focusedUpdates = 0;
+
+function focusUpdatesSection() {
+  const token = props.focusUpdates ?? 0;
+  if (!token || token === focusedUpdates) return;
+  focusedUpdates = token;
+  void nextTick(() => {
+    const anchor = updatesAnchor.value;
+    if (!anchor) return;
+    anchor.scrollIntoView({ block: 'start', behavior: 'smooth' });
+    anchor.focus({ preventScroll: true });
+    emit('focusedUpdates');
+  });
+}
+
+onMounted(focusUpdatesSection);
+watch(() => props.focusUpdates, focusUpdatesSection);
+
 const { t } = useI18n();
 const iconPlatform = /Mac/i.test(navigator.platform) ? 'mac' : 'windows';
 const { settings, loaded, busy, error, persist, retry } = useSettings();
@@ -335,6 +358,16 @@ function confirmImport() {
         />
       </div>
     </fieldset>
+    <div
+      id="updates"
+      ref="updatesAnchor"
+      class="settings-anchor"
+      role="region"
+      tabindex="-1"
+      :aria-label="t('settings.updates.group')"
+    >
+      <UpdateSection />
+    </div>
     <fieldset :disabled="backupBusy || busy || launchBusy">
       <legend>{{ t('settings.backup.group') }}</legend>
       <div class="settings-row">
@@ -463,6 +496,17 @@ function confirmImport() {
   max-width: var(--ts-content-width);
   display: grid;
   gap: 22px;
+}
+.settings-anchor {
+  scroll-margin-top: 14px;
+  border-radius: 8px;
+}
+.settings-anchor:focus {
+  outline: none;
+}
+.settings-anchor:focus-visible {
+  outline: 2px solid var(--ts-blue);
+  outline-offset: 5px;
 }
 fieldset {
   border: 0;

@@ -130,6 +130,13 @@
 
 </details>
 
+<details>
+<summary>怎么检查新版本或体验测试版？</summary>
+
+**打开主窗口后会自动在后台检查，也可以在「设置 → 更新与通道」手动检查。** 默认开启自动测速，会从 GitHub 和内置加速源中挑选最快线路；切换为「测试版」通道即可抢先体验新功能。下载并校验通过后，点「立即重启更新」即可完成升级，原有记录和设置都会保留。
+
+</details>
+
 <hr />
 
 <details>
@@ -146,6 +153,6 @@ pnpm test          # 运行前端测试
 pnpm bundle:mac    # 在 Mac 上生成安装包
 ```
 
-设计与维护资料见[产品设计](docs/DESIGN.md)、[演进计划](docs/EVOLUTION_PLAN.md)、[验收记录](docs/VALIDATION.md)和[协作规范](docs/GIT_WORKFLOW.md)。
+设计与维护资料见[产品设计](docs/DESIGN.md)、[演进计划](docs/EVOLUTION_PLAN.md)、[验收记录](docs/VALIDATION.md)和[协作规范](docs/GIT_WORKFLOW.md)。发布签名更新需在 GitHub Secrets 配置 `TAURI_SIGNING_PRIVATE_KEY`（本地测试密钥位于 `~/.tauri/timelet-updater.key`），推送 `v*` 标签后由 [release.yml](.github/workflows/release.yml) 生成对应通道的 `latest.json` / `beta.json`。
 
 </details>

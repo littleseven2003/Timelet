@@ -29,6 +29,14 @@ pub enum TrayFallback {
     Missing,
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum UpdateChannel {
+    #[default]
+    Stable,
+    Beta,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default, deny_unknown_fields)]
 pub struct Settings {
@@ -43,6 +51,10 @@ pub struct Settings {
     pub tray_display: TrayDisplay,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tray_fallback: Option<TrayFallback>,
+    pub update_channel: UpdateChannel,
+    pub auto_check_updates: bool,
+    pub update_mirror_mode: String,
+    pub ignored_update_version: Option<String>,
 }
 
 impl Default for Settings {
@@ -55,6 +67,10 @@ impl Default for Settings {
             panel_limit: 6,
             tray_display: TrayDisplay::default(),
             tray_fallback: None,
+            update_channel: UpdateChannel::default(),
+            auto_check_updates: true,
+            update_mirror_mode: "auto".into(),
+            ignored_update_version: None,
         }
     }
 }
@@ -101,7 +117,7 @@ impl SettingsStore {
         }
     }
 
-    fn read(&self) -> Result<Settings, String> {
+    pub(crate) fn read(&self) -> Result<Settings, String> {
         self.entries.0.inspect(|store| self.effective(&store))
     }
 
@@ -376,6 +392,25 @@ mod tests {
             "updatedAt": "2026-12-08T12:00:00Z"
         }))
         .unwrap()
+    }
+
+    #[test]
+    fn legacy_settings_load_update_defaults_and_choices_survive_reload() {
+        let fixture = Fixture::new();
+        fs::write(fixture.0.join(SETTINGS_FILE), r#"{"theme":"dark"}"#).unwrap();
+        let store = fixture.store();
+        let mut settings = store.read().unwrap();
+        assert_eq!(settings.update_channel, UpdateChannel::Stable);
+        assert!(settings.auto_check_updates);
+        assert_eq!(settings.update_mirror_mode, "auto");
+        assert_eq!(settings.ignored_update_version, None);
+
+        settings.update_channel = UpdateChannel::Beta;
+        settings.auto_check_updates = false;
+        settings.update_mirror_mode = "ghfast".into();
+        settings.ignored_update_version = Some("0.2.0-beta.2".into());
+        save(&store, &settings, |_| Ok(())).unwrap();
+        assert_eq!(fixture.store().read().unwrap(), settings);
     }
 
     #[test]

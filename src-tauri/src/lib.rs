@@ -8,6 +8,7 @@ mod settings;
 mod storage;
 mod tray;
 mod tray_display;
+mod updater;
 
 #[cfg(target_os = "macos")]
 pub mod notifications;
@@ -27,11 +28,13 @@ pub fn run() {
 
     builder
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_autostart::init(
             MacosLauncher::LaunchAgent,
             None,
         ))
         .setup(|app| {
+            app.manage(updater::UpdaterState::default());
             app.manage(tray::PendingEntryAction::default());
             storage::init(app.handle())?;
             settings::init(app.handle())?;
@@ -83,6 +86,9 @@ pub fn run() {
             backup::backup_import,
             settings::settings_get,
             settings::settings_set,
+            updater::updater_check,
+            updater::updater_download,
+            updater::updater_install,
             tray::show_panel_menu,
             tray::take_pending_action,
             tray::open_main_create,

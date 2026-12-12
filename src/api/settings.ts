@@ -4,6 +4,8 @@ export type ThemeMode = 'system' | 'light' | 'dark';
 
 export type TrayDisplay = { mode: 'icon' | 'recent' } | { mode: 'specific'; entryId: string };
 export type TrayFallback = 'archived' | 'missing';
+export type UpdateChannel = 'stable' | 'beta';
+export type UpdateMirrorMode = 'auto' | 'github' | 'ghfast' | 'gh-proxy' | 'mirror-ghproxy';
 
 export interface AppSettings {
   /** 开机自启（实际自启项由官方自启插件维护，此处为展示状态） */
@@ -17,6 +19,14 @@ export interface AppSettings {
   panelLimit?: number;
   trayDisplay: TrayDisplay;
   trayFallback?: TrayFallback;
+  /** 更新通道：稳定版 / 测试版 */
+  updateChannel: UpdateChannel;
+  /** 启动后是否在后台静默检查一次更新 */
+  autoCheckUpdates: boolean;
+  /** 更新源：自动选择最快镜像，或固定官方 / 镜像端点 */
+  updateMirrorMode: UpdateMirrorMode;
+  /** 用户主动忽略的版本 */
+  ignoredUpdateVersion: string | null;
 }
 
 export const getSettings = () => invoke<AppSettings>('settings_get');

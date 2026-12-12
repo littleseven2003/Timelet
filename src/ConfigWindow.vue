@@ -21,6 +21,7 @@ import { useClock } from './composables/useClock';
 import { useStructureClock } from './composables/useStructureClock';
 import { useSettings } from './composables/useSettings';
 import { useReminders } from './composables/useReminders';
+import { useUpdater } from './composables/useUpdater';
 import {
   featuredEntry,
   filterEntries,
@@ -28,6 +29,7 @@ import {
   nextStructureBoundary,
   sortEntries,
 } from './utils/entries';
+import { shouldAnnounceUpdate } from './utils/updater';
 import IslandAtmosphere from './components/IslandAtmosphere.vue';
 import FeaturedEntry from './components/FeaturedEntry.vue';
 import EntryRow from './components/EntryRow.vue';
@@ -63,7 +65,14 @@ const {
   reorder,
   setNearIsle,
 } = useEntries();
-const { error: settingsError, retry: retrySettings } = useSettings();
+const {
+  settings,
+  loaded: settingsLoaded,
+  busy: settingsBusy,
+  error: settingsError,
+  retry: retrySettings,
+} = useSettings();
+const updater = useUpdater();
 const {
   snapshot: reminders,
   error: reminderError,
@@ -76,6 +85,9 @@ const {
 const now = useClock();
 type Nav = 'now' | EntryType | 'completed' | 'archive' | 'settings' | 'about';
 const nav = ref<Nav>('now');
+const updatesFocus = ref(0);
+let pendingUpdatesFocus = false;
+const startupNotice = ref(false);
 const search = ref('');
 const view = ref<'list' | 'timeline'>('list');
 const selectedGroupId = ref<string | null>(null);
@@ -356,9 +368,70 @@ function navigate(key: Nav, keepGroup = true) {
     actionError.value = '';
     message.value = '';
     undo.value = null;
+    if (key === 'settings') {
+      startupNotice.value = false;
+      if (pendingUpdatesFocus) {
+        pendingUpdatesFocus = false;
+        updatesFocus.value++;
+      }
+    }
     resetContentScroll();
   });
 }
+const startupUpdate = computed(() => {
+  const next = updater.update.value;
+  if (!startupNotice.value || !next) return null;
+  return next.version === settings.value.ignoredUpdateVersion ? null : next;
+});
+
+let startupTimer: ReturnType<typeof setTimeout> | undefined;
+let startupScheduled = false;
+
+function openUpdates() {
+  pendingUpdatesFocus = true;
+  navigate('settings');
+}
+
+function scheduleStartupUpdateCheck() {
+  if (startupScheduled || !settingsLoaded.value) return;
+  startupScheduled = true;
+  if (!settings.value.autoCheckUpdates) return;
+  startupTimer = setTimeout(runStartupUpdateCheck, 3000);
+}
+
+function runStartupUpdateCheck() {
+  startupTimer = undefined;
+  if (!settings.value.autoCheckUpdates || !settingsLoaded.value) return;
+  // 设置保存尚未结束时 updater_check 可能读到旧通道或旧来源，等保存完成再检查。
+  if (settingsBusy.value) {
+    startupTimer = setTimeout(runStartupUpdateCheck, 400);
+    return;
+  }
+  if (updater.checking.value || updater.result.value) return;
+  void updater.check().then(() => {
+    if (shouldAnnounceUpdate(updater.result.value, settings.value.ignoredUpdateVersion)) {
+      startupNotice.value = true;
+    }
+  });
+}
+
+watch(
+  [settingsLoaded, () => settings.value.autoCheckUpdates],
+  () => {
+    if (!settingsLoaded.value) return;
+    if (!settings.value.autoCheckUpdates) {
+      if (startupTimer) {
+        clearTimeout(startupTimer);
+        startupTimer = undefined;
+      }
+      startupScheduled = true;
+      return;
+    }
+    scheduleStartupUpdateCheck();
+  },
+  { immediate: true },
+);
+
 function selectGroup(id: string | null) {
   if (selectedGroupId.value === id) return;
   leave(() => {
@@ -598,6 +671,7 @@ async function consumePending() {
   });
 }
 onMounted(async () => {
+  void updater.loadCurrentVersion();
   window.addEventListener('keydown', keydown);
   try {
     const stop = await listen('open-entry-action', () => {
@@ -630,6 +704,7 @@ onMounted(async () => {
 });
 onBeforeUnmount(() => {
   disposed = true;
+  if (startupTimer) clearTimeout(startupTimer);
   stopAction?.();
   stopClose?.();
   window.removeEventListener('keydown', keydown);
@@ -701,6 +776,14 @@ onBeforeUnmount(() => {
       <FeedbackToast v-if="settingsError && nav !== 'settings'" :message="settingsError" error>
         <button class="btn" type="button" @click="retrySettings">{{ t('common.retry') }}</button>
       </FeedbackToast>
+      <FeedbackToast
+        v-if="startupUpdate"
+        interactive
+        :title="t('settings.updates.startupTitle')"
+        :message="t('settings.updates.startupMessage', { version: startupUpdate.version })"
+        @activate="openUpdates"
+        @dismiss="startupNotice = false"
+      />
       <FeedbackToast
         v-if="reminderError && !editing"
         :message="reminderError"
@@ -1020,8 +1103,12 @@ onBeforeUnmount(() => {
         </ul>
       </template>
       <template v-else>
-        <SettingsSection v-if="nav === 'settings'" />
-        <AboutSection v-else />
+        <SettingsSection
+          v-if="nav === 'settings'"
+          :focus-updates="updatesFocus"
+          @focused-updates="updatesFocus = 0"
+        />
+        <AboutSection v-else @open-updates="openUpdates" />
       </template>
     </main>
     <ConfirmDialog

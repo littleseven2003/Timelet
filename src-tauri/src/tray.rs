@@ -39,9 +39,9 @@ pub fn init(app: &AppHandle) -> tauri::Result<()> {
     let quit = MenuItem::with_id(app, "quit", "退出 Timelet", true, None::<&str>)?;
     let menu = Menu::with_items(app, &[&open_main_item, &quit])?;
 
-    let builder = TrayIconBuilder::with_id(crate::tray_display::TRAY_ID)
+    TrayIconBuilder::with_id(crate::tray_display::TRAY_ID)
         // 托盘使用独立的黑色字形图标：实底应用图标作模板渲染会变成色块
-        .icon(tauri::include_image!("icons/tray.png"))
+        .icon_templated(tauri::include_image!("icons/tray.png"))
         .tooltip(default_tooltip(app))
         .menu(&menu)
         .show_menu_on_left_click(false)
@@ -63,13 +63,8 @@ pub fn init(app: &AppHandle) -> tauri::Result<()> {
             {
                 toggle_panel(tray.app_handle(), rect.position, rect.size);
             }
-        });
-
-    // macOS 菜单栏要求图标为模板样式以自适应深浅色
-    #[cfg(target_os = "macos")]
-    let builder = builder.icon_as_template(true);
-
-    builder.build(app)?;
+        })
+        .build(app)?;
     crate::tray_display::start(app)
 }
 
@@ -164,7 +159,7 @@ fn open_main_now(app: &AppHandle, action: Option<EntryAction>) {
         "时屿 · {}",
         app.config().product_name.as_deref().unwrap_or("Timelet")
     ))
-    .min_inner_size(700.0, 520.0);
+    .min_inner_size(375.0, 520.0);
 
     #[cfg(target_os = "macos")]
     {

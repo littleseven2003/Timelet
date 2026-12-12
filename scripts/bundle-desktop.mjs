@@ -80,7 +80,16 @@ if (existsSync(bundleOutputDir)) {
   }
 }
 
-const tauriArgs = ['exec', 'tauri', 'build', '--bundles', profile.bundles];
+// Local installers are built without release credentials.
+const tauriArgs = [
+  'exec',
+  'tauri',
+  'build',
+  '--bundles',
+  profile.bundles,
+  '--config',
+  JSON.stringify({ bundle: { createUpdaterArtifacts: false } }),
+];
 if (profile.rustTarget) {
   tauriArgs.push('--target', profile.rustTarget);
 }
