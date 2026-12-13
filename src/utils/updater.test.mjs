@@ -12,8 +12,11 @@ const u = await import(`data:text/javascript,${encodeURIComponent(outputText)}`)
 const update = { version: '0.2.0', prerelease: false };
 
 test('update source falls back to automatic for missing or unknown values', () => {
-  assert.equal(u.normalizeMirrorMode('ghfast'), 'ghfast');
-  assert.equal(u.normalizeMirrorMode('gh-proxy'), 'gh-proxy');
+  const modes = ['auto', 'github', 'ghfast', 'gh-proxy', 'gh-proxy-org', 'gh-proxy-hk'];
+  assert.deepEqual(u.updateMirrorModes, modes);
+  for (const mode of modes) assert.equal(u.normalizeMirrorMode(mode), mode);
+  assert.equal(u.normalizeMirrorMode(' GH-PROXY-HK '), 'gh-proxy-hk');
+  assert.equal(u.normalizeMirrorMode('https://gh-proxy.org/'), 'auto');
   assert.equal(u.normalizeMirrorMode('mirror.ghproxy.com'), 'auto');
   assert.equal(u.normalizeMirrorMode('mirror-ghproxy'), 'auto');
   assert.equal(u.normalizeMirrorMode(undefined), 'auto');

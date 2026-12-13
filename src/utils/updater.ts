@@ -1,12 +1,18 @@
 import type { UpdateMirrorMode } from '../api/settings';
 import type { UpdateCheckResult, UpdateInfo, UpdateProgress } from '../api/updater';
 
-export const updateMirrorModes: UpdateMirrorMode[] = ['auto', 'github', 'ghfast', 'gh-proxy'];
+export const updateMirrorModes: UpdateMirrorMode[] = [
+  'auto',
+  'github',
+  'ghfast',
+  'gh-proxy',
+  'gh-proxy-org',
+  'gh-proxy-hk',
+];
 
 export function normalizeMirrorMode(value: string | null | undefined): UpdateMirrorMode {
-  return updateMirrorModes.includes(value as UpdateMirrorMode)
-    ? (value as UpdateMirrorMode)
-    : 'auto';
+  const mode = value?.trim().toLowerCase();
+  return updateMirrorModes.find((id) => id === mode) ?? 'auto';
 }
 
 export function isUpdateIgnored(

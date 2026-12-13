@@ -1,6 +1,6 @@
 //! Timelet 应用内更新。
 //!
-//! 更新清单由多个固定镜像并发探测，按耗时排序后选择。清单里的安装包地址和签名
+//! 自动模式并发测速，固定模式仅访问所选源。清单里的安装包地址和签名
 //! 始终来自同一次检查结果；下载阶段只允许对固定的 GitHub 地址做镜像改写，绝不会
 //! 接受用户或清单提供的任意 URL。安装包由 tauri-plugin-updater 完成签名校验和安装。
 //!
@@ -28,7 +28,15 @@ const STABLE_MANIFEST: &str =
 const BETA_MANIFEST: &str =
     "https://github.com/littleseven2003/Timelet/releases/download/updater-beta/beta.json";
 
-const MIRROR_IDS: [&str; 3] = ["github", "ghfast", "gh-proxy"];
+const MIRROR_IDS: [&str; 5] = [
+    "github",
+    "ghfast",
+    "gh-proxy",
+    "gh-proxy-org",
+    "gh-proxy-hk",
+];
+const GH_PROXY_ORG_PREFIX: &str = "https://gh-proxy.org/";
+const GH_PROXY_HK_PREFIX: &str = "https://hk.gh-proxy.org/";
 const GHFAST_PREFIX: &str = "https://ghfast.top/";
 const GH_PROXY_PREFIX: &str = "https://gh-proxy.com/";
 const PACKAGE_PATH_PREFIX: &str = "/littleseven2003/timelet/releases/download/";
@@ -430,9 +438,9 @@ async fn check_feed(
     stable_feed: bool,
 ) -> Result<CheckOutcome, String> {
     let current = app.package_info().version.clone();
-    let targets = probe_targets(stable_feed, &preferences.mirror_mode, fixture_bases)?;
+    let preference = parse_mirror_mode(&preferences.mirror_mode);
+    let targets = probe_targets(stable_feed, preference, fixture_bases)?;
     let outcomes = probe_mirrors(targets).await;
-    let preference = parse_mirror_mode(&preferences.mirror_mode)?;
     let chosen_index = select_probe(&outcomes, preference)?;
     let chosen = &outcomes[chosen_index];
     let mirror = Some(MirrorInfo {
@@ -470,7 +478,10 @@ async fn check_feed(
         validate_fixture_package_url(&update.download_url, fixture_bases)?;
     }
 
-    let mirror_order = ordered_mirrors(&outcomes, chosen.mirror_id);
+    let mirror_order = match preference {
+        MirrorPreference::Pinned(id) => vec![id],
+        MirrorPreference::Auto => ordered_mirrors(&outcomes, chosen.mirror_id),
+    };
     let prerelease = !restored.pre.is_empty();
     let cached = CachedCheck {
         channel_stable: preferences.channel_stable,
@@ -654,69 +665,56 @@ fn parse_candidate(
     }))
 }
 
-fn parse_mirror_mode(mode: &str) -> Result<MirrorPreference, String> {
-    let mode = mode.trim();
-    // 已保存的旧镜像设置回退为自动选择。
-    if mode.is_empty()
-        || mode.eq_ignore_ascii_case("auto")
-        || mode.eq_ignore_ascii_case("mirror-ghproxy")
-    {
-        return Ok(MirrorPreference::Auto);
-    }
+fn parse_mirror_mode(mode: &str) -> MirrorPreference {
+    // 已移除或未知的镜像 ID 沿用自动模式，绝不把配置值当作 URL。
     MIRROR_IDS
-        .iter()
-        .find(|id| id.eq_ignore_ascii_case(mode))
-        .map(|id| MirrorPreference::Pinned(id))
-        .ok_or_else(|| format!("不支持的更新镜像模式：{mode}"))
+        .into_iter()
+        .find(|id| id.eq_ignore_ascii_case(mode.trim()))
+        .map_or(MirrorPreference::Auto, MirrorPreference::Pinned)
 }
 
 fn probe_targets(
     channel_stable: bool,
-    mirror_mode: &str,
+    preference: MirrorPreference,
     fixture_bases: &[Url],
 ) -> Result<Vec<ProbeTarget>, String> {
-    // 设置里的镜像模式只能是 auto 或固定 ID，绝不能被当作任意地址使用。
-    let _ = parse_mirror_mode(mirror_mode)?;
-
-    #[cfg(debug_assertions)]
-    if !fixture_bases.is_empty() {
-        let file = if channel_stable {
-            "latest.json"
-        } else {
-            "beta.json"
-        };
-        return fixture_bases
-            .iter()
-            .enumerate()
-            .map(|(index, base)| {
-                Ok(ProbeTarget {
-                    order: index,
-                    mirror_id: MIRROR_IDS[index],
-                    manifest_url: fixture_manifest_url(base, file)?,
-                })
-            })
-            .collect();
-    }
-    #[cfg(not(debug_assertions))]
-    let _ = fixture_bases;
-
     let canonical = Url::parse(if channel_stable {
         STABLE_MANIFEST
     } else {
         BETA_MANIFEST
     })
     .map_err(|error| format!("内置更新清单地址无效：{error}"))?;
-    MIRROR_IDS
-        .iter()
-        .enumerate()
-        .map(|(index, id)| {
-            Ok(ProbeTarget {
-                order: index,
-                mirror_id: id,
-                manifest_url: rewrite_github_url(id, &canonical)?,
-            })
-        })
-        .collect()
+    #[cfg(not(debug_assertions))]
+    let _ = fixture_bases;
+    let mut targets = Vec::new();
+    for (order, mirror_id) in MIRROR_IDS.into_iter().enumerate() {
+        if matches!(preference, MirrorPreference::Pinned(id) if id != mirror_id) {
+            continue;
+        }
+        let manifest_url = rewrite_github_url(mirror_id, &canonical)?;
+        #[cfg(debug_assertions)]
+        let manifest_url = if fixture_bases.is_empty() {
+            manifest_url
+        } else {
+            let Some(base) = fixture_bases.get(order) else {
+                continue;
+            };
+            fixture_manifest_url(
+                base,
+                if channel_stable {
+                    "latest.json"
+                } else {
+                    "beta.json"
+                },
+            )?
+        };
+        targets.push(ProbeTarget {
+            order,
+            mirror_id,
+            manifest_url,
+        });
+    }
+    Ok(targets)
 }
 
 async fn probe_mirrors(targets: Vec<ProbeTarget>) -> Vec<ProbeOutcome> {
@@ -756,10 +754,21 @@ fn probe_client() -> Result<reqwest::Client, String> {
         .map_err(|error| format!("创建更新检查客户端失败：{error}"))
 }
 
-// 重定向只允许继续走 HTTPS，避免镜像把生产请求降级成明文。
+// 允许同源 HTTPS 跳转及 GitHub 发布资源 CDN，禁止借重定向切换镜像。
+fn allowed_redirect(url: &Url, previous: &[Url]) -> bool {
+    url.scheme() == "https"
+        && previous.len() < 5
+        && previous.first().is_some_and(|origin| {
+            origin.origin() == url.origin()
+                || (origin.host_str() == Some("github.com")
+                    && url.host_str() == Some("release-assets.githubusercontent.com")
+                    && url.port().is_none())
+        })
+}
+
 fn secure_redirects(builder: reqwest::ClientBuilder) -> reqwest::ClientBuilder {
     builder.redirect(reqwest::redirect::Policy::custom(|attempt| {
-        if attempt.url().scheme() == "https" && attempt.previous().len() < 5 {
+        if allowed_redirect(attempt.url(), attempt.previous()) {
             attempt.follow()
         } else {
             attempt.stop()
@@ -813,46 +822,37 @@ async fn probe_one(client: &reqwest::Client, target: ProbeTarget) -> ProbeOutcom
 }
 
 fn select_probe(outcomes: &[ProbeOutcome], preference: MirrorPreference) -> Result<usize, String> {
-    let mut successful: Vec<usize> = outcomes
-        .iter()
-        .enumerate()
-        .filter(|(_, outcome)| matches!(outcome.result, ProbeResult::Success(_)))
-        .map(|(index, _)| index)
-        .collect();
-    successful.sort_by_key(|index| (outcomes[*index].latency, outcomes[*index].order));
-
     if let MirrorPreference::Pinned(id) = preference {
-        if let Some(index) = successful
+        let (index, outcome) = outcomes
             .iter()
-            .copied()
-            .find(|index| outcomes[*index].mirror_id == id)
-        {
-            return Ok(index);
-        }
+            .enumerate()
+            .find(|(_, o)| o.mirror_id == id)
+            .ok_or_else(|| format!("更新镜像不可用：{id}"))?;
+        return match outcome.result {
+            ProbeResult::Success(_) => Ok(index),
+            _ => Err(probe_error(std::slice::from_ref(outcome))),
+        };
     }
 
-    if let Some(index) = successful.iter().copied().find(|index| {
-        matches!(
-            outcomes[*index].result,
-            ProbeResult::Success(ProbeBody::Json(_))
-        )
-    }) {
-        return Ok(index);
-    }
-    if let Some(index) = successful.first().copied() {
-        return Ok(index);
-    }
-
-    // 清单尚未发布，或镜像尚未同步。即使固定源返回 404，也优先使用其他源的有效清单。
-    if let Some((index, _)) = outcomes
+    // 自动模式优先使用有效清单，其次是无更新，最后才将未发布的清单视为无更新。
+    outcomes
         .iter()
         .enumerate()
-        .filter(|(_, outcome)| matches!(outcome.result, ProbeResult::Status(404)))
-        .min_by_key(|(_, outcome)| (outcome.latency, outcome.order))
-    {
-        return Ok(index);
-    }
+        .filter_map(|(index, outcome)| {
+            let priority = match outcome.result {
+                ProbeResult::Success(ProbeBody::Json(_)) => 0,
+                ProbeResult::Success(ProbeBody::NoContent) => 1,
+                ProbeResult::Status(404) => 2,
+                _ => return None,
+            };
+            Some((priority, outcome.latency, outcome.order, index))
+        })
+        .min()
+        .map(|(_, _, _, index)| index)
+        .ok_or_else(|| probe_error(outcomes))
+}
 
+fn probe_error(outcomes: &[ProbeOutcome]) -> String {
     let details = outcomes
         .iter()
         .map(|outcome| match &outcome.result {
@@ -865,14 +865,15 @@ fn select_probe(outcomes: &[ProbeOutcome], preference: MirrorPreference) -> Resu
         })
         .collect::<Vec<_>>()
         .join("；");
-    Err(format!("无法连接更新服务器（{details}）"))
+    format!("无法连接更新服务器（{details}）")
 }
 
 fn ordered_mirrors(outcomes: &[ProbeOutcome], chosen: &'static str) -> Vec<&'static str> {
     let mut ranked: Vec<(Duration, usize, &'static str)> = outcomes
         .iter()
         .filter(|outcome| {
-            matches!(outcome.result, ProbeResult::Success(_)) && outcome.mirror_id != chosen
+            matches!(outcome.result, ProbeResult::Success(ProbeBody::Json(_)))
+                && outcome.mirror_id != chosen
         })
         .map(|outcome| (outcome.latency, outcome.order, outcome.mirror_id))
         .collect();
@@ -930,13 +931,8 @@ fn production_download_candidates(
     mirror_order: &[&'static str],
 ) -> Result<Vec<Url>, String> {
     validate_production_package_url(package_url)?;
-    let mut ids = Vec::new();
-    for id in mirror_order.iter().copied().chain(MIRROR_IDS) {
-        if !ids.contains(&id) {
-            ids.push(id);
-        }
-    }
-    ids.into_iter()
+    mirror_order
+        .iter()
         .map(|id| rewrite_github_url(id, package_url))
         .collect()
 }
@@ -946,25 +942,11 @@ fn fixture_download_candidates(
     mirror_order: &[&'static str],
     fixture_bases: &[Url],
 ) -> Result<Vec<Url>, String> {
-    let (origin, remainder) = fixture_package_remainder(package_url, fixture_bases)?;
-    let mut indices = Vec::new();
-    for id in mirror_order {
-        if let Some(index) = MIRROR_IDS.iter().position(|candidate| candidate == id) {
-            if index < fixture_bases.len() && !indices.contains(&index) {
-                indices.push(index);
-            }
-        }
-    }
-    if !indices.contains(&origin) {
-        indices.insert(0, origin);
-    }
-    for index in 0..fixture_bases.len() {
-        if !indices.contains(&index) {
-            indices.push(index);
-        }
-    }
-    indices
-        .into_iter()
+    let remainder = fixture_package_remainder(package_url, fixture_bases)?;
+    mirror_order
+        .iter()
+        .filter_map(|id| MIRROR_IDS.iter().position(|candidate| candidate == id))
+        .filter(|index| *index < fixture_bases.len())
         .map(|index| {
             Url::parse(&format!("{}{}", fixture_bases[index].as_str(), remainder))
                 .map_err(|error| format!("更新镜像地址无效：{error}"))
@@ -978,14 +960,11 @@ fn fixture_manifest_url(base: &Url, file: &str) -> Result<Url, String> {
         .map_err(|error| format!("更新夹具清单地址无效：{error}"))
 }
 
-fn fixture_package_remainder(
-    package_url: &Url,
-    fixture_bases: &[Url],
-) -> Result<(usize, String), String> {
-    for (index, base) in fixture_bases.iter().enumerate() {
+fn fixture_package_remainder(package_url: &Url, fixture_bases: &[Url]) -> Result<String, String> {
+    for base in fixture_bases {
         if let Some(remainder) = package_url.as_str().strip_prefix(base.as_str()) {
             if !remainder.is_empty() && !remainder.starts_with('/') {
-                return Ok((index, remainder.to_string()));
+                return Ok(remainder.to_string());
             }
         }
     }
@@ -1017,15 +996,16 @@ fn validate_production_package_url(url: &Url) -> Result<(), String> {
 }
 
 fn rewrite_github_url(id: &str, canonical: &Url) -> Result<Url, String> {
-    let rewritten = match id {
-        "github" => canonical.clone(),
-        "ghfast" => Url::parse(&format!("{GHFAST_PREFIX}{canonical}"))
-            .map_err(|error| format!("镜像地址改写失败：{error}"))?,
-        "gh-proxy" => Url::parse(&format!("{GH_PROXY_PREFIX}{canonical}"))
-            .map_err(|error| format!("镜像地址改写失败：{error}"))?,
+    let prefix = match id {
+        "github" => return Ok(canonical.clone()),
+        "ghfast" => GHFAST_PREFIX,
+        "gh-proxy" => GH_PROXY_PREFIX,
+        "gh-proxy-org" => GH_PROXY_ORG_PREFIX,
+        "gh-proxy-hk" => GH_PROXY_HK_PREFIX,
         _ => return Err(format!("未知的更新镜像：{id}")),
     };
-    Ok(rewritten)
+    Url::parse(&format!("{prefix}{canonical}"))
+        .map_err(|error| format!("镜像地址改写失败：{error}"))
 }
 
 fn classify_fetch_error(error: &FetchError) -> DownloadFailureClass {
@@ -1098,7 +1078,7 @@ where
         }
     }
     Err(DownloadFailure::Transport(format!(
-        "所有更新镜像下载失败（{}）",
+        "更新下载失败（{}）",
         failures.join("；")
     )))
 }
@@ -1453,7 +1433,7 @@ mod tests {
             "http://localhost:4002/prefix/Timelet.app.tar.gz"
         );
         assert!(candidates.iter().any(|url| url == &package));
-        assert_eq!(candidates.len(), 3);
+        assert_eq!(candidates.len(), 2);
 
         for rejected in [
             "https://github.com/littleseven2003/Timelet/releases/download/v1/app.tar.gz",
@@ -1486,6 +1466,7 @@ mod tests {
 
     struct Server {
         address: std::net::SocketAddr,
+        requests: Arc<Mutex<Vec<Instant>>>,
         stop: Arc<AtomicBool>,
         thread: Option<thread::JoinHandle<()>>,
     }
@@ -1496,11 +1477,16 @@ mod tests {
             let address = listener.local_addr().unwrap();
             listener.set_nonblocking(true).unwrap();
             let stop = Arc::new(AtomicBool::new(false));
+            let requests = Arc::new(Mutex::new(Vec::new()));
+            let received = requests.clone();
             let thread_stop = stop.clone();
             let thread = thread::spawn(move || {
                 while !thread_stop.load(AtomicOrdering::Relaxed) {
                     match listener.accept() {
-                        Ok((stream, _)) => handle_connection(stream, &routes),
+                        Ok((stream, _)) => {
+                            received.lock().unwrap().push(Instant::now());
+                            handle_connection(stream, &routes);
+                        }
                         Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
                             thread::sleep(Duration::from_millis(2));
                         }
@@ -1510,6 +1496,7 @@ mod tests {
             });
             Self {
                 address,
+                requests,
                 stop,
                 thread: Some(thread),
             }
@@ -1590,6 +1577,151 @@ mod tests {
             .collect()
     }
 
+    #[cfg(debug_assertions)]
+    #[test]
+    fn pinned_probes_only_one_site_and_never_retries_another() {
+        let other = Server::start(vec![]);
+        let pinned = Server::start(vec![Route {
+            path: "/latest.json",
+            status: 503,
+            delay: Duration::ZERO,
+            body: Vec::new(),
+        }]);
+        let bases = [other.url("/"), pinned.url("/")];
+        let preference = parse_mirror_mode("ghfast");
+        let targets = probe_targets(true, preference, &bases).unwrap();
+        assert_eq!(targets.len(), 1);
+        let outcomes = tauri::async_runtime::block_on(probe_mirrors(targets));
+        assert!(select_probe(&outcomes, preference)
+            .unwrap_err()
+            .contains("ghfast：HTTP 503"));
+        assert_eq!(pinned.requests.lock().unwrap().len(), 1);
+        assert!(other.requests.lock().unwrap().is_empty());
+
+        let urls = fixture_download_candidates(&other.url("/app"), &["ghfast"], &bases).unwrap();
+        assert_eq!(urls, [pinned.url("/app")]);
+        let mut attempts = 0;
+        let result = tauri::async_runtime::block_on(download_candidates_async(urls, |_| {
+            attempts += 1;
+            std::future::ready(Err(FetchError::Updater(
+                tauri_plugin_updater::Error::Network("502".into()),
+            )))
+        }));
+        assert!(
+            matches!(result, Err(DownloadFailure::Transport(message)) if message.contains("502"))
+        );
+        assert_eq!(attempts, 1);
+    }
+
+    #[cfg(debug_assertions)]
+    #[test]
+    fn automatic_probes_all_sites_concurrently_and_ranks_downloads() {
+        let servers: Vec<_> = (0..MIRROR_IDS.len())
+            .map(|index| {
+                Server::start(vec![Route {
+                    path: "/latest.json",
+                    status: 200,
+                    delay: Duration::from_millis(if index == 0 { 300 } else { 0 }),
+                    body: serde_json::to_vec(&manifest("0.2.0")).unwrap(),
+                }])
+            })
+            .collect();
+        let bases: Vec<_> = servers.iter().map(|server| server.url("/")).collect();
+        let targets = probe_targets(true, MirrorPreference::Auto, &bases).unwrap();
+        let outcomes = tauri::async_runtime::block_on(probe_mirrors(targets));
+        let starts: Vec<_> = servers
+            .iter()
+            .map(|server| {
+                let requests = server.requests.lock().unwrap();
+                assert_eq!(requests.len(), 1);
+                requests[0]
+            })
+            .collect();
+        assert!(
+            starts
+                .iter()
+                .max()
+                .unwrap()
+                .duration_since(*starts.iter().min().unwrap())
+                < Duration::from_millis(300)
+        );
+        let chosen = select_probe(&outcomes, MirrorPreference::Auto).unwrap();
+        let order = ordered_mirrors(&outcomes, outcomes[chosen].mirror_id);
+        assert_eq!(order.len(), MIRROR_IDS.len());
+        assert_eq!(order.last(), Some(&"github"));
+        let mut ranked = outcomes.iter().collect::<Vec<_>>();
+        ranked.sort_by_key(|probe| (probe.latency, probe.order));
+        assert!(order
+            .iter()
+            .copied()
+            .eq(ranked.iter().map(|probe| probe.mirror_id)));
+        let urls = fixture_download_candidates(&servers[0].url("/app"), &order, &bases).unwrap();
+        let mut attempts = Vec::new();
+        let result =
+            tauri::async_runtime::block_on(download_candidates_async(urls.clone(), |url| {
+                attempts.push(url);
+                std::future::ready(if attempts.len() == 1 {
+                    Err(FetchError::Updater(tauri_plugin_updater::Error::Network(
+                        "502".into(),
+                    )))
+                } else {
+                    Ok(vec![1])
+                })
+            }))
+            .unwrap();
+        assert_eq!(result.0, servers[ranked[1].order].url("/app"));
+        assert_eq!(attempts, urls[..2]);
+    }
+
+    #[test]
+    fn pinned_rewrites_manifest_and_package_and_restricts_redirects() {
+        let package = Url::parse(
+            "https://github.com/littleseven2003/Timelet/releases/download/v1/app.tar.gz",
+        )
+        .unwrap();
+        let prefixes = [
+            "",
+            "https://ghfast.top/",
+            "https://gh-proxy.com/",
+            "https://gh-proxy.org/",
+            "https://hk.gh-proxy.org/",
+        ];
+        assert_eq!(prefixes.len(), MIRROR_IDS.len());
+        for (id, prefix) in MIRROR_IDS.into_iter().zip(prefixes) {
+            let targets = probe_targets(false, parse_mirror_mode(id), &[]).unwrap();
+            assert_eq!(targets.len(), 1);
+            let url = &targets[0].manifest_url;
+            assert_eq!(url.as_str(), format!("{prefix}{BETA_MANIFEST}"));
+            let urls = production_download_candidates(&package, &[id]).unwrap();
+            assert_eq!(urls.len(), 1);
+            assert_eq!(urls[0].as_str(), format!("{prefix}{package}"));
+            let previous = std::slice::from_ref(url);
+            assert!(allowed_redirect(&urls[0], previous));
+            assert_eq!(
+                allowed_redirect(
+                    &Url::parse("https://release-assets.githubusercontent.com/asset").unwrap(),
+                    previous
+                ),
+                id == "github"
+            );
+            assert!(!allowed_redirect(
+                &Url::parse("http://release-assets.githubusercontent.com/asset").unwrap(),
+                previous
+            ));
+            assert!(!allowed_redirect(
+                &Url::parse("https://example.com/").unwrap(),
+                previous
+            ));
+            assert!(!allowed_redirect(url, &vec![url.clone(); 5]));
+            for other in MIRROR_IDS.into_iter().filter(|other| *other != id) {
+                assert!(!allowed_redirect(
+                    &rewrite_github_url(other, &package).unwrap(),
+                    previous
+                ));
+            }
+        }
+    }
+
     #[test]
     fn concurrent_probes_rank_by_latency_and_fall_back_on_status_or_transport() {
         let fast = Server::start(vec![Route {
@@ -1633,8 +1765,9 @@ mod tests {
         let chosen = select_probe(&outcomes, MirrorPreference::Pinned("slow")).unwrap();
         assert_eq!(outcomes[chosen].mirror_id, "slow");
 
-        let chosen = select_probe(&outcomes, MirrorPreference::Pinned("failed")).unwrap();
-        assert_eq!(outcomes[chosen].mirror_id, "fast");
+        let error = select_probe(&outcomes, MirrorPreference::Pinned("failed")).unwrap_err();
+        assert!(error.contains("failed：HTTP 500"));
+        assert!(!error.contains("transport"));
     }
 
     fn disconnected_server() -> Server {
@@ -1672,10 +1805,9 @@ mod tests {
             ("gh-proxy", &valid),
         ])));
         assert_eq!(select_probe(&outcomes[..2], MirrorPreference::Auto), Ok(1));
-        assert_eq!(
-            select_probe(&outcomes, MirrorPreference::Pinned("ghfast")),
-            Ok(2)
-        );
+        assert!(select_probe(&outcomes, MirrorPreference::Pinned("ghfast"))
+            .unwrap_err()
+            .contains("ghfast：HTTP 404"));
     }
 
     #[test]
@@ -1735,7 +1867,7 @@ mod tests {
 
     #[test]
     fn production_probe_targets_use_only_fixed_mirror_prefixes() {
-        let targets = probe_targets(true, "auto", &[]).unwrap();
+        let targets = probe_targets(true, MirrorPreference::Auto, &[]).unwrap();
         assert_eq!(targets.len(), MIRROR_IDS.len());
         assert_eq!(targets[0].manifest_url.as_str(), STABLE_MANIFEST);
         assert!(targets[1]
@@ -1748,10 +1880,13 @@ mod tests {
             .starts_with("https://gh-proxy.com/https://github.com/"));
         assert!(matches!(
             parse_mirror_mode("mirror-ghproxy"),
-            Ok(MirrorPreference::Auto)
+            MirrorPreference::Auto
         ));
-        assert!(parse_mirror_mode("unknown").is_err());
-        let beta = probe_targets(false, "auto", &[]).unwrap();
+        assert!(matches!(
+            parse_mirror_mode("unknown"),
+            MirrorPreference::Auto
+        ));
+        let beta = probe_targets(false, MirrorPreference::Auto, &[]).unwrap();
         assert_eq!(beta[0].manifest_url.as_str(), BETA_MANIFEST);
     }
 }
