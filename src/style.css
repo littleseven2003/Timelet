@@ -1,7 +1,7 @@
 /* 设计语言 tokens：docs/DESIGN.md 6.4 定稿值；界面一律引用变量 */
 :root {
   color-scheme: light;
-  --ts-content-width: 540px;
+  --ts-content-width: 960px;
   --ts-scrollbar: color-mix(in srgb, var(--ts-text-2) 44%, transparent);
   --ts-scrollbar-hover: color-mix(in srgb, var(--ts-text-2) 68%, transparent);
   --ts-bg: #f5f8fa;

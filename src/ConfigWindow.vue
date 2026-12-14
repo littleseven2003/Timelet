@@ -1239,6 +1239,8 @@ nav {
 .main-content {
   position: relative;
   padding: 30px 34px 18px;
+  padding-inline: max(34px, (100% - var(--ts-content-width)) / 2);
+  min-height: 100%;
   overflow-y: auto;
   min-width: 0;
 }
@@ -1379,7 +1381,7 @@ nav {
 }
 .empty {
   text-align: center;
-  padding: 50px 10px;
+  padding: max(50px, 35dvh - 146px) 10px 50px;
   color: var(--ts-text-2);
   font-size: 13px;
 }
@@ -1495,5 +1497,23 @@ nav {
 .workspace--overlay .sidebar,
 .workspace--overlay .main-content {
   padding-top: 6px;
+}
+@media (min-width: 900px) {
+  .workspace {
+    grid-template-columns: clamp(146px, 15vw, 212px) minmax(0, 1fr);
+  }
+  .sidebar {
+    padding-inline: clamp(11px, 1.5vw, 24px);
+  }
+  .workspace .main-content {
+    padding-top: clamp(30px, 8dvh - 20px, 100px);
+    padding-bottom: 5dvh;
+  }
+  .workspace--overlay .main-content {
+    padding-top: clamp(6px, 8dvh - 56px, 64px);
+  }
+  .page-header {
+    margin-bottom: clamp(22px, 3.5dvh, 40px);
+  }
 }
 </style>

@@ -14,14 +14,30 @@ mod updater;
 pub mod notifications;
 
 use tauri::Manager;
-use tauri_plugin_autostart::MacosLauncher;
+use tauri_plugin_autostart::{MacosLauncher, ManagerExt};
+
+const AUTOSTART: &str = "--autostart";
+
+fn show_on_launch(args: impl IntoIterator<Item = impl AsRef<std::ffi::OsStr>>) -> bool {
+    !args.into_iter().any(|arg| arg.as_ref() == AUTOSTART)
+}
+
+#[test]
+fn manual_launch_opens_main_and_login_stays_in_tray() {
+    assert!(show_on_launch(["Timelet"]));
+    assert!(show_on_launch(["Timelet", "--autostart-disabled"]));
+    assert!(!show_on_launch(["Timelet", "--autostart"]));
+}
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let builder = tauri::Builder::default();
 
     #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
-    let builder = builder.plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+    let builder = builder.plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
+        if !show_on_launch(args) {
+            return;
+        }
         let handle = app.clone();
         let _ = app.run_on_main_thread(move || tray::open_main(&handle, None));
     }));
@@ -31,7 +47,7 @@ pub fn run() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_autostart::init(
             MacosLauncher::LaunchAgent,
-            None,
+            Some(vec![AUTOSTART]),
         ))
         .setup(|app| {
             app.manage(updater::UpdaterState::default());
@@ -51,6 +67,21 @@ pub fn run() {
                 });
             }
             settings::apply_startup_visibility(app.handle());
+            if show_on_launch(std::env::args_os()) {
+                tray::open_main(app.handle(), None);
+                // 旧版登录项没有静默参数。只迁移系统中仍启用的登录项。
+                if !cfg!(debug_assertions) && app.autolaunch().is_enabled().unwrap_or(false) {
+                    let marker = app.path().app_data_dir()?.join("autostart-v1");
+                    if !marker.exists() {
+                        match app.autolaunch().enable() {
+                            Ok(()) => {
+                                let _ = std::fs::write(marker, []);
+                            }
+                            Err(error) => eprintln!("更新登录项失败: {error}"),
+                        }
+                    }
+                }
+            }
             Ok(())
         })
         .on_window_event(|window, event| {
@@ -98,6 +129,10 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
         .run(|_app, _event| {
+            #[cfg(target_os = "macos")]
+            if let tauri::RunEvent::Reopen { .. } = _event {
+                tray::open_main(_app, None);
+            }
             #[cfg(target_os = "macos")]
             if let tauri::RunEvent::Exit = _event {
                 reminder_commands::stop(_app);
