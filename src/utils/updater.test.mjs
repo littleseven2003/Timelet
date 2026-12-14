@@ -28,6 +28,10 @@ test('ignored versions stay quiet until a different version appears', () => {
   assert.equal(u.isUpdateIgnored(update, null), false);
   assert.equal(u.shouldAnnounceUpdate({ update }, '0.2.0'), false);
   assert.equal(u.shouldAnnounceUpdate({ update }, '0.3.0'), true);
+  assert.equal(u.shouldAnnounceUpdate({ update }, null, '0.2.0'), false);
+  assert.equal(u.shouldAnnounceUpdate({ update }, null, '0.1.9'), true);
+  assert.equal(u.shouldAnnounceUpdate({ update, dismissedVersion: '0.2.0' }, null), false);
+  assert.equal(u.shouldAnnounceUpdate({ update, dismissedVersion: '0.1.9' }, null), true);
   assert.equal(u.shouldAnnounceUpdate({ update: null }, null), false);
 });
 

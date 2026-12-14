@@ -22,7 +22,7 @@ export interface AppSettings {
   trayFallback?: TrayFallback;
   /** 更新通道：稳定版 / 测试版 */
   updateChannel: UpdateChannel;
-  /** 启动后是否在后台静默检查一次更新 */
+  /** 是否定期在后台静默检查更新 */
   autoCheckUpdates: boolean;
   /** 更新源：自动选择最快镜像，或固定官方 / 镜像端点 */
   updateMirrorMode: UpdateMirrorMode;

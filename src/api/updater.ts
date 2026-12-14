@@ -16,6 +16,7 @@ export interface MirrorInfo {
 
 export interface UpdateCheckResult {
   currentVersion: string;
+  dismissedVersion?: string | null;
   mirror: MirrorInfo | null;
   update: UpdateInfo | null;
 }
@@ -27,7 +28,8 @@ export interface UpdateProgress {
   totalBytes: number | null;
 }
 
-export const checkForUpdates = () => invoke<UpdateCheckResult>('updater_check');
+export const checkForUpdates = (automatic = false) =>
+  invoke<UpdateCheckResult>('updater_check', { automatic });
 
 export function downloadUpdate(
   version: string,

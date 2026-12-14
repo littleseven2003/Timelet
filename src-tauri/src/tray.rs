@@ -6,7 +6,7 @@ use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Emitter, Manager, Position, Size, WebviewWindow, WindowEvent};
 
-use crate::scaling::{config_zoom, fit_zoom, panel_zoom, CONFIG, PANEL};
+use crate::scaling::{config_zoom, panel_zoom, CONFIG, PANEL};
 
 // 面板与托盘图标的间距（逻辑像素）
 const PANEL_GAP: f64 = 5.0;
@@ -415,12 +415,7 @@ fn place_panel(
     let area = monitor.work_area();
     let origin = area.position.to_logical::<f64>(scale);
     let size = area.size.to_logical::<f64>(scale);
-    let zoom = fit_zoom(
-        PANEL,
-        panel_zoom(*monitor.size(), scale),
-        size.width,
-        size.height,
-    );
+    let zoom = panel_zoom(size.width, size.height);
     let (x, y) = panel_position_in_bounds(
         center_x,
         edge_y,

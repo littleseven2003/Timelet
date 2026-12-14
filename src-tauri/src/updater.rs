@@ -17,7 +17,7 @@ use semver::Version;
 use serde::Serialize;
 use serde_json::Value;
 use tauri::ipc::Channel;
-use tauri::{AppHandle, Manager, WebviewWindow};
+use tauri::{AppHandle, Emitter, Manager, WebviewWindow};
 use tauri_plugin_updater::UpdaterExt;
 use url::Url;
 
@@ -62,6 +62,8 @@ struct UpdaterInner {
     epoch: u64,
     active: Option<ActiveOperation>,
     checked: Option<CachedCheck>,
+    recent: Option<RecentCheck>,
+    dismissed_version: Option<String>,
     staged: Option<StagedUpdate>,
 }
 
@@ -220,6 +222,7 @@ struct StagedUpdate {
 #[serde(rename_all = "camelCase")]
 pub struct CheckResponse {
     pub current_version: String,
+    pub dismissed_version: Option<String>,
     pub mirror: Option<MirrorInfo>,
     pub update: Option<UpdateInfo>,
 }
@@ -327,21 +330,99 @@ fn ensure_config_window(window: &WebviewWindow) -> Result<(), String> {
     ensure_config_label(window.label())
 }
 
-/// 检查更新。只允许设置窗口调用。
+const CHECK_INTERVAL: Duration = Duration::from_secs(4 * 3600);
+
+struct RecentCheck {
+    preferences: UpdatePreferences,
+    finished: Instant,
+    result: Result<CheckResponse, String>,
+}
+
+impl RecentCheck {
+    fn reusable(&self, preferences: &UpdatePreferences) -> bool {
+        let ttl = if self.result.is_ok() {
+            CHECK_INTERVAL
+        } else {
+            Duration::from_secs(120)
+        };
+        self.preferences == *preferences && self.finished.elapsed() < ttl
+    }
+}
+
+pub fn start_background_checks(app: AppHandle) {
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(Duration::from_secs(45)).await;
+        loop {
+            // 仅发送缓存变更信号，窗口按当前设置读取，避免跨通道展示旧结果。
+            if let Ok((_, true)) = run_check(&app, true).await {
+                let _ = app.emit("timelet://updates-checked", ());
+            }
+            tokio::time::sleep(CHECK_INTERVAL).await;
+        }
+    });
+}
+
 #[tauri::command]
-pub async fn updater_check(app: AppHandle, window: WebviewWindow) -> Result<CheckResponse, String> {
+pub async fn updater_check(
+    app: AppHandle,
+    window: WebviewWindow,
+    automatic: Option<bool>,
+) -> Result<CheckResponse, String> {
     ensure_config_window(&window)?;
+    let (mut response, _) = run_check(&app, automatic.unwrap_or(false)).await?;
+    response.dismissed_version = app
+        .state::<UpdaterState>()
+        .inner
+        .lock()
+        .map_err(|_| "更新状态不可用")?
+        .dismissed_version
+        .clone();
+    Ok(response)
+}
+
+// 主窗关闭时 WebView 会销毁，关闭提示仅保存在常驻进程中，不写入忽略设置。
+#[tauri::command]
+pub fn updater_dismiss(
+    app: AppHandle,
+    window: WebviewWindow,
+    version: String,
+) -> Result<(), String> {
+    ensure_config_window(&window)?;
+    app.state::<UpdaterState>()
+        .inner
+        .lock()
+        .map_err(|_| "更新状态不可用")?
+        .dismissed_version = Some(version);
+    Ok(())
+}
+
+// 自动检查复用最近结果，设置页手动检查始终允许重试。
+async fn run_check(app: &AppHandle, automatic: bool) -> Result<(CheckResponse, bool), String> {
+    let (preferences, enabled) = read_preferences(app).await?;
+    if automatic && !enabled {
+        return Err("自动检查已关闭".into());
+    }
     let state = app.state::<UpdaterState>();
-    let epoch = state.begin(OpKind::Check)?;
-    let result = check_inner(&app).await;
-    if let Ok(outcome) = &result {
-        if let Err(error) = state.store_check(epoch, outcome.cached.as_ref()) {
-            state.finish(epoch);
-            return Err(error);
+    if automatic {
+        let inner = state.inner.lock().map_err(|_| "更新状态不可用")?;
+        if let Some(recent) = inner.recent.as_ref().filter(|r| r.reusable(&preferences)) {
+            return recent.result.clone().map(|response| (response, false));
         }
     }
+    let epoch = state.begin(OpKind::Check)?;
+    let result = check_inner(app, &preferences).await.and_then(|outcome| {
+        state.store_check(epoch, outcome.cached.as_ref())?;
+        Ok(outcome.response)
+    });
+    if let Ok(mut inner) = state.inner.lock() {
+        inner.recent = Some(RecentCheck {
+            preferences,
+            finished: Instant::now(),
+            result: result.clone(),
+        });
+    }
     state.finish(epoch);
-    result.map(|outcome| outcome.response)
+    result.map(|response| (response, true))
 }
 
 /// 下载指定版本，并通过 `onProgress` 持续发送 `{downloadedBytes,totalBytes}`。
@@ -379,30 +460,35 @@ pub async fn updater_install(
     result
 }
 
-async fn read_preferences(app: &AppHandle) -> Result<UpdatePreferences, String> {
+async fn read_preferences(app: &AppHandle) -> Result<(UpdatePreferences, bool), String> {
     let handle = app.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let settings = handle.state::<SettingsStore>().read()?;
-        Ok(UpdatePreferences {
-            channel_stable: matches!(settings.update_channel, UpdateChannel::Stable),
-            mirror_mode: settings.update_mirror_mode,
-        })
+        Ok((
+            UpdatePreferences {
+                channel_stable: matches!(settings.update_channel, UpdateChannel::Stable),
+                mirror_mode: settings.update_mirror_mode,
+            },
+            settings.auto_check_updates,
+        ))
     })
     .await
     .map_err(|error| format!("读取更新设置失败：{error}"))?
 }
 
-async fn check_inner(app: &AppHandle) -> Result<CheckOutcome, String> {
-    let preferences = read_preferences(app).await?;
+async fn check_inner(
+    app: &AppHandle,
+    preferences: &UpdatePreferences,
+) -> Result<CheckOutcome, String> {
     let state = app.state::<UpdaterState>();
     let fixture_bases = state.fixture_bases();
     if preferences.channel_stable {
-        return check_feed(app, &preferences, &fixture_bases, true).await;
+        return check_feed(app, preferences, &fixture_bases, true).await;
     }
 
     let (stable, beta) = futures_util::future::join(
-        check_feed(app, &preferences, &fixture_bases, true),
-        check_feed(app, &preferences, &fixture_bases, false),
+        check_feed(app, preferences, &fixture_bases, true),
+        check_feed(app, preferences, &fixture_bases, false),
     )
     .await;
     select_channel_outcome(stable, beta)
@@ -495,6 +581,7 @@ async fn check_feed(
     };
     let response = CheckResponse {
         current_version: current.to_string(),
+        dismissed_version: None,
         mirror,
         update: Some(UpdateInfo {
             version: update.version.clone(),
@@ -516,11 +603,11 @@ async fn download_inner(
     requested: &Version,
     on_progress: &Channel<DownloadProgress>,
 ) -> Result<(), String> {
-    let preferences = read_preferences(app).await?;
+    let (preferences, _) = read_preferences(app).await?;
     let check = match state.checked_for(&preferences, requested) {
         Some(check) => check,
         None => {
-            let outcome = check_inner(app).await?;
+            let outcome = check_inner(app, &preferences).await?;
             state.store_check(epoch, outcome.cached.as_ref())?;
             let Some(check) = outcome.cached else {
                 return Err("该版本当前不可用，请重新检查更新".into());
@@ -585,7 +672,7 @@ async fn install_inner(
     epoch: u64,
     requested: &Version,
 ) -> Result<(), String> {
-    let preferences = read_preferences(app).await?;
+    let (preferences, _) = read_preferences(app).await?;
     let staged = state.take_staged(requested)?;
     if staged.check.channel_stable != preferences.channel_stable
         || staged.check.mirror_mode != preferences.mirror_mode
@@ -621,6 +708,7 @@ fn no_update(current_version: String, mirror: Option<MirrorInfo>) -> CheckOutcom
     CheckOutcome {
         response: CheckResponse {
             current_version,
+            dismissed_version: None,
             mirror,
             update: None,
         },
@@ -1284,6 +1372,31 @@ mod tests {
         assert!(ensure_config_label("config").is_ok());
         assert!(ensure_config_label("panel").is_err());
         assert!(ensure_config_label("main").is_err());
+    }
+
+    #[test]
+    fn automatic_cache_is_scoped_and_failures_expire_early() {
+        let mut preferences = UpdatePreferences {
+            channel_stable: true,
+            mirror_mode: "auto".into(),
+        };
+        let mut recent = RecentCheck {
+            preferences: preferences.clone(),
+            finished: Instant::now(),
+            result: Err("offline".into()),
+        };
+        assert!(recent.reusable(&preferences));
+        recent.finished -= Duration::from_secs(121);
+        assert!(!recent.reusable(&preferences));
+        recent.result = Ok(no_update("1.0.0".into(), None).response);
+        assert!(recent.reusable(&preferences));
+        preferences.channel_stable = false;
+        assert!(!recent.reusable(&preferences));
+        preferences.channel_stable = true;
+        preferences.mirror_mode = "github".into();
+        assert!(!recent.reusable(&preferences));
+        recent.finished -= CHECK_INTERVAL;
+        assert!(!recent.reusable(&recent.preferences));
     }
 
     #[test]

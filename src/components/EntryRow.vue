@@ -255,6 +255,7 @@ const status = computed(() => {
   grid-row: 1;
 }
 .compact .entry-row__body {
+  grid-template-columns: minmax(0, 1fr);
   grid-column: 2;
   grid-row: 1;
   display: grid;

@@ -9,17 +9,16 @@ pub fn config_zoom(width: f64, height: f64) -> f64 {
         .clamp(1., MAX_ZOOM)
 }
 
-// 默认尺寸按 5% 分档，使两种窗口的边长都是整数。手动调整大小时则连续缩放。
+// 默认尺寸按 5% 分档，使主窗的边长都是整数。手动调整大小时则连续缩放。
 pub fn display_zoom(size: tauri::PhysicalSize<u32>, scale: f64) -> f64 {
     let size = size.to_logical::<f64>(scale);
     let ratio = (size.width / 1440.).min(size.height / 900.);
     (ratio * 20.).floor().clamp(20., MAX_ZOOM * 20.) / 20.
 }
 
-// 托盘面板每满四档主窗增幅才放大一档，最大为 1.15 倍。
-pub fn panel_zoom(size: tauri::PhysicalSize<u32>, scale: f64) -> f64 {
-    let steps = display_zoom(size, scale) * 20. - 20.;
-    1. + (steps / 4.).floor() / 20.
+// 托盘面板固定为原生逻辑尺寸，仅在工作区不足时缩小。
+pub fn panel_zoom(width: f64, height: f64) -> f64 {
+    fit_zoom(PANEL, 1., width, height)
 }
 
 pub fn fit_zoom(base: (f64, f64), zoom: f64, width: f64, height: f64) -> f64 {
@@ -32,26 +31,26 @@ mod tests {
 
     #[test]
     fn logical_display_matrix() {
-        for (w, h, dpi, expected, expected_panel) in [
-            (1440, 900, 1., 1., 1.),
-            (1512, 982, 1., 1.05, 1.),
-            (1920, 1080, 1., 1.2, 1.05),
-            (1920, 1080, 1.25, 1., 1.),
-            (1920, 1080, 1.5, 1., 1.),
-            (2560, 1440, 1., 1.6, 1.15),
-            (2560, 1440, 1.5, 1.05, 1.),
-            (3072, 1920, 1., 1.6, 1.15),
-            (3072, 1920, 1.5, 1.4, 1.1),
-            (3072, 1920, 2., 1.05, 1.),
-            (3840, 2160, 1., 1.6, 1.15),
-            (3840, 2160, 1.5, 1.6, 1.15),
-            (3840, 2160, 2., 1.2, 1.05),
+        for (w, h, dpi, expected) in [
+            (1440, 900, 1., 1.),
+            (1512, 982, 1., 1.05),
+            (1920, 1080, 1., 1.2),
+            (1920, 1080, 1.25, 1.),
+            (1920, 1080, 1.5, 1.),
+            (2560, 1440, 1., 1.6),
+            (2560, 1440, 1.5, 1.05),
+            (3072, 1920, 1., 1.6),
+            (3072, 1920, 1.5, 1.4),
+            (3072, 1920, 2., 1.05),
+            (3840, 2160, 1., 1.6),
+            (3840, 2160, 1.5, 1.6),
+            (3840, 2160, 2., 1.2),
         ] {
             let zoom = display_zoom(tauri::PhysicalSize::new(w, h), dpi);
             assert_eq!(zoom, expected);
             assert_eq!(config_zoom(CONFIG.0 * zoom, CONFIG.1 * zoom), expected);
-            let panel = panel_zoom(tauri::PhysicalSize::new(w, h), dpi);
-            assert_eq!(panel, expected_panel);
+            let panel = panel_zoom(w as f64 / dpi, h as f64 / dpi - 80.);
+            assert_eq!(panel, 1.);
             for (base, zoom) in [(CONFIG, zoom), (PANEL, panel)] {
                 assert_eq!(
                     fit_zoom(base, zoom, w as f64 / dpi, h as f64 / dpi - 80.),
@@ -77,7 +76,7 @@ mod tests {
 
     #[test]
     fn panel_fits_small_work_area() {
-        assert_eq!(fit_zoom(PANEL, 1.15, 336., 900.), 1.05);
-        assert_eq!(fit_zoom(PANEL, 1.15, 900., 315.), 0.75);
+        assert_eq!(panel_zoom(240., 900.), 0.75);
+        assert_eq!(panel_zoom(900., 315.), 0.75);
     }
 }

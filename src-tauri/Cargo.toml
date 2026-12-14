@@ -18,6 +18,7 @@ crate-type = ["rlib"]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
+tokio = { version = "1", features = ["time"] }
 # Tauri CLI synchronizes its managed macOS feature here from the macOS config.
 tauri = { version = "2", default-features = false, features = ["macos-private-api", "wry", "compression", "tray-icon"] }
 tauri-plugin-autostart = "2"
