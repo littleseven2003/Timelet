@@ -6,11 +6,8 @@ use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Emitter, Manager, Position, Size, WebviewWindow, WindowEvent};
 
-// 面板逻辑尺寸（物理像素 = 逻辑像素 × 缩放比），与前端面板视图保持一致
-const PANEL_LOGICAL_WIDTH: f64 = 320.0;
-// 仅 Windows 定位需要面板高度（面板贴任务栏上方）；窗口实际高度由窗口配置提供
-#[cfg(target_os = "windows")]
-const PANEL_LOGICAL_HEIGHT: f64 = 420.0;
+use crate::scaling::{config_zoom, display_zoom, fit_zoom, CONFIG, PANEL};
+
 // 面板与托盘图标的间距（逻辑像素）
 const PANEL_GAP: f64 = 5.0;
 // 失焦收起后短时间内的托盘点击视为"收起"动作，避免收起后又被立刻弹出
@@ -32,7 +29,7 @@ pub fn init(app: &AppHandle) -> tauri::Result<()> {
     app.manage(MainWindowOpenLock::default());
     app.manage(PanelBlurState::default());
     app.manage(PanelMenuEntry::default());
-    watch_panel_blur(app);
+    watch_panel(app);
     watch_panel_menu_events(app);
 
     let open_main_item = MenuItem::with_id(app, "open-main", "打开主界面", true, None::<&str>)?;
@@ -177,7 +174,7 @@ fn open_main_now(app: &AppHandle, action: Option<EntryAction>) {
     let bounds = crate::settings::load_window_bounds(app);
     match builder
         .visible(false)
-        .inner_size(780.0, 560.0)
+        .inner_size(CONFIG.0, CONFIG.1)
         .center()
         .build()
     {
@@ -188,7 +185,7 @@ fn open_main_now(app: &AppHandle, action: Option<EntryAction>) {
                     let _ = window.center();
                 }
             }
-            watch_config_close(app, &window);
+            watch_config(app, &window);
             let _ = window.show();
             let _ = window.set_focus();
         }
@@ -196,11 +193,37 @@ fn open_main_now(app: &AppHandle, action: Option<EntryAction>) {
     }
 }
 
-// 主界面关闭时记录窗口大小与位置，供下次打开恢复
-fn watch_config_close(app: &AppHandle, window: &tauri::WebviewWindow) {
+// 仅设置 WebView 比例，拖动时不回写原生大小，避免递归调整。
+fn watch_config(app: &AppHandle, window: &WebviewWindow) {
     let handle = app.clone();
     let closer = window.clone();
+    let last = Mutex::new(None);
+    let view = window.clone();
+    let update = move |force: bool| -> tauri::Result<()> {
+        let size = view.inner_size()?.to_logical::<f64>(view.scale_factor()?);
+        if size.width > 0. && size.height > 0. {
+            let zoom = config_zoom(size.width, size.height);
+            if force || *last.lock().unwrap() != Some(zoom) {
+                view.set_zoom(zoom)?;
+                *last.lock().unwrap() = Some(zoom);
+            }
+        }
+        Ok(())
+    };
+    if let Err(err) = update(false) {
+        eprintln!("初始化窗口缩放失败: {err}");
+    }
     window.on_window_event(move |event| {
+        if matches!(
+            event,
+            WindowEvent::Moved(_)
+                | WindowEvent::Resized(_)
+                | WindowEvent::ScaleFactorChanged { .. }
+        ) {
+            if let Err(err) = update(matches!(event, WindowEvent::ScaleFactorChanged { .. })) {
+                eprintln!("调整窗口缩放失败: {err}");
+            }
+        }
         if let WindowEvent::CloseRequested { .. } = event {
             if let Err(err) = crate::settings::save_window_bounds(&handle, &closer) {
                 eprintln!("保存窗口状态失败: {err}");
@@ -279,7 +302,9 @@ fn toggle_panel(app: &AppHandle, icon_pos: Position, icon_size: Size) {
         if recently_hidden {
             return;
         }
-        if position_panel(&panel, icon_pos, icon_size).is_ok() {
+        if let Err(err) = position_panel(&panel, icon_pos, icon_size) {
+            eprintln!("定位面板失败: {err}");
+        } else {
             let _ = panel.show();
             let _ = panel.set_focus();
             let _ = app.emit("panel-visibility", true);
@@ -288,13 +313,20 @@ fn toggle_panel(app: &AppHandle, icon_pos: Position, icon_size: Size) {
 }
 
 // 失焦时收起面板；macOS 点击菜单栏与 Windows 点击任务栏均会触发
-fn watch_panel_blur(app: &AppHandle) {
+fn watch_panel(app: &AppHandle) {
     let Some(panel) = app.get_webview_window("panel") else {
         return;
     };
     let handle = app.clone();
     let blur_panel = panel.clone();
     panel.on_window_event(move |event| {
+        if matches!(event, WindowEvent::ScaleFactorChanged { .. })
+            && blur_panel.is_visible().unwrap_or(false)
+        {
+            if let Err(err) = refit_visible_panel(&blur_panel) {
+                eprintln!("调整面板缩放失败: {err}");
+            }
+        }
         if let WindowEvent::Focused(false) = event {
             let state = handle.state::<PanelBlurState>();
             hide_panel(&handle, &blur_panel, &state);
@@ -314,47 +346,14 @@ fn hide_panel(app: &AppHandle, panel: &WebviewWindow, state: &PanelBlurState) {
 #[cfg(not(target_os = "macos"))]
 fn position_panel(panel: &WebviewWindow, icon_pos: Position, icon_size: Size) -> tauri::Result<()> {
     let scale = panel.scale_factor()?;
-    let width = PANEL_LOGICAL_WIDTH * scale;
-    #[cfg(target_os = "windows")]
-    let height = PANEL_LOGICAL_HEIGHT * scale;
-
-    // 托盘事件坐标可能是逻辑值，统一转成物理坐标参与计算
-    let icon_pos: tauri::PhysicalPosition<f64> = icon_pos.to_physical(scale);
-    let icon_size: tauri::PhysicalSize<f64> = icon_size.to_physical(scale);
-
-    let icon_center_x = icon_pos.x + icon_size.width / 2.0;
-    let icon_edge_y = icon_pos.y + icon_size.height;
-
-    let mut x = icon_center_x - width / 2.0;
-    #[cfg(target_os = "macos")]
-    let mut y = icon_edge_y + PANEL_GAP * scale;
-    #[cfg(target_os = "windows")]
-    let mut y = icon_pos.y - height - PANEL_GAP * scale;
-
-    // 防止水平越界：限制在托盘图标所在显示器的范围内
-    if let Ok(Some(monitor)) = panel.monitor_from_point(icon_center_x, icon_edge_y) {
-        let origin = monitor.position();
-        let size = monitor.size();
-        let max_x = (origin.x + size.width as i32) as f64 - width;
-        x = x.clamp(origin.x as f64, max_x);
-
-        #[cfg(target_os = "macos")]
-        {
-            let min_y = origin.y as f64;
-            if y < min_y {
-                y = min_y;
-            }
-        }
-        #[cfg(target_os = "windows")]
-        {
-            let max_y = (origin.y + size.height as i32) as f64 - height;
-            if y > max_y {
-                y = max_y;
-            }
-        }
-    }
-
-    panel.set_position(tauri::PhysicalPosition::new(x, y))
+    let icon = icon_pos.to_physical::<f64>(scale);
+    let size = icon_size.to_physical::<f64>(scale);
+    let x = icon.x + size.width / 2.;
+    let Some(monitor) = panel.monitor_from_point(x, icon.y + size.height / 2.)? else {
+        return Err(std::io::Error::other("无法获取点击所在显示器").into());
+    };
+    let dpi = monitor.scale_factor();
+    place_panel(panel, &monitor, x / dpi, icon.y / dpi, true)
 }
 
 #[cfg(target_os = "macos")]
@@ -372,14 +371,9 @@ fn position_panel(panel: &WebviewWindow, icon_pos: Position, icon_size: Size) ->
     };
     let scale = monitor.scale_factor();
     let origin = monitor.position().to_logical::<f64>(scale);
-    let size = monitor.size().to_logical::<f64>(scale);
+
     let icon = icon_pos.to_logical::<f64>(scale);
     let icon_size = icon_size.to_logical::<f64>(scale);
-    let height = panel
-        .outer_size()?
-        .to_logical::<f64>(panel.scale_factor()?)
-        .height;
-
     // 系统多屏菜单栏可能保留另一屏的图标矩形，此时以本次点击位置为锚点。
     let matches_click = cursor.x >= icon.x
         && cursor.x <= icon.x + icon_size.width
@@ -390,29 +384,79 @@ fn position_panel(panel: &WebviewWindow, icon_pos: Position, icon_size: Size) ->
     } else {
         (cursor.x, origin.y + icon_size.height)
     };
-    let (x, y) = panel_position_in_bounds(
-        center_x,
-        bottom_y,
-        (origin.x, origin.y, size.width, size.height),
-        height,
-    );
-    // 直接传逻辑坐标，跨屏移动不依赖窗口移动前的 backing scale。
-    panel.set_position(tauri::LogicalPosition::new(x, y))
+    place_panel(panel, &monitor, center_x, bottom_y, false)
 }
 
-#[cfg(any(target_os = "macos", test))]
+// 面板打开期间系统 DPI 变化时保留靠近托盘的一边。隐藏期间只在下次点击时重新定位。
+fn refit_visible_panel(panel: &WebviewWindow) -> tauri::Result<()> {
+    let Some(monitor) = panel.current_monitor()? else {
+        return Ok(());
+    };
+    let scale = monitor.scale_factor();
+    let pos = panel.outer_position()?.to_logical::<f64>(scale);
+    let size = panel.outer_size()?.to_logical::<f64>(scale);
+    let above = cfg!(not(target_os = "macos"));
+    let edge = if above {
+        pos.y + size.height + PANEL_GAP
+    } else {
+        pos.y - PANEL_GAP
+    };
+    place_panel(panel, &monitor, pos.x + size.width / 2., edge, above)
+}
+
+fn place_panel(
+    panel: &WebviewWindow,
+    monitor: &tauri::Monitor,
+    center_x: f64,
+    edge_y: f64,
+    above: bool,
+) -> tauri::Result<()> {
+    let scale = monitor.scale_factor();
+    let area = monitor.work_area();
+    let origin = area.position.to_logical::<f64>(scale);
+    let size = area.size.to_logical::<f64>(scale);
+    let zoom = fit_zoom(
+        PANEL,
+        display_zoom(*monitor.size(), scale),
+        size.width,
+        size.height,
+    );
+    let (x, y) = panel_position_in_bounds(
+        center_x,
+        edge_y,
+        (origin.x, origin.y, size.width, size.height),
+        zoom,
+        above,
+    );
+    // macOS 的跨屏定位使用桌面逻辑坐标，Windows 则使用目标屏幕物理坐标。
+    let position = tauri::LogicalPosition::new(x, y);
+    #[cfg(target_os = "windows")]
+    let position = position.to_physical::<i32>(scale);
+    panel.set_position(position)?;
+    panel.set_size(tauri::LogicalSize::new(PANEL.0 * zoom, PANEL.1 * zoom))?;
+    panel.set_position(position)?;
+    panel.set_zoom(zoom)
+}
+
 fn panel_position_in_bounds(
     center_x: f64,
-    bottom_y: f64,
+    edge_y: f64,
     bounds: (f64, f64, f64, f64),
-    height: f64,
+    zoom: f64,
+    above: bool,
 ) -> (f64, f64) {
     let (left, top, width, screen_height) = bounds;
-    let right = left + (width - PANEL_LOGICAL_WIDTH).max(0.0);
-    let bottom = top + (screen_height - height).max(0.0);
+    let (w, h) = (PANEL.0 * zoom, PANEL.1 * zoom);
+    let right = left + (width - w).max(0.0);
+    let bottom = top + (screen_height - h).max(0.0);
+    let y = if above {
+        edge_y - h - PANEL_GAP
+    } else {
+        edge_y + PANEL_GAP
+    };
     (
-        (center_x - PANEL_LOGICAL_WIDTH / 2.0).clamp(left, right),
-        (bottom_y + PANEL_GAP).clamp(top, bottom),
+        (center_x - w / 2.0).clamp(left, right),
+        y.clamp(top, bottom),
     )
 }
 
@@ -421,13 +465,30 @@ mod positioning_tests {
     use super::panel_position_in_bounds;
 
     #[test]
+    fn scaled_windows_taskbar_on_negative_desktop() {
+        assert_eq!(
+            panel_position_in_bounds(-5., 1400., (-2560., 0., 2560., 1400.), 1.6, true),
+            (-512., 723.)
+        );
+        assert_eq!(
+            panel_position_in_bounds(5., 0., (0., 40., 1920., 1040.), 1.2, true),
+            (0., 40.)
+        );
+    }
+
+    #[test]
     fn mixed_scale_anchor_is_independent_of_previous_panel_screen() {
         let desktop_anchor = tauri::LogicalPosition::new(1600.0, 24.0);
         for clicked_scale in [1.0, 2.0] {
             let event = desktop_anchor.to_physical::<f64>(clicked_scale);
             let anchor = event.to_logical::<f64>(clicked_scale);
-            let position =
-                panel_position_in_bounds(anchor.x, anchor.y, (1470.0, 0.0, 1920.0, 1080.0), 420.0);
+            let position = panel_position_in_bounds(
+                anchor.x,
+                anchor.y,
+                (1470.0, 0.0, 1920.0, 1080.0),
+                1.,
+                false,
+            );
             assert_eq!(position, (1470.0, 29.0));
         }
     }
@@ -453,7 +514,7 @@ mod positioning_tests {
             ),
         ] {
             assert_eq!(
-                panel_position_in_bounds(anchor.0, anchor.1, bounds, 420.0),
+                panel_position_in_bounds(anchor.0, anchor.1, bounds, 1., false),
                 expected
             );
         }
@@ -462,11 +523,11 @@ mod positioning_tests {
     #[test]
     fn small_screen_and_bottom_edge_do_not_invert_bounds() {
         assert_eq!(
-            panel_position_in_bounds(200.0, 270.0, (0.0, 0.0, 250.0, 300.0), 420.0),
+            panel_position_in_bounds(200.0, 270.0, (0.0, 0.0, 250.0, 300.0), 1., false),
             (0.0, 0.0)
         );
         assert_eq!(
-            panel_position_in_bounds(1000.0, 900.0, (0.0, 0.0, 1470.0, 956.0), 420.0),
+            panel_position_in_bounds(1000.0, 900.0, (0.0, 0.0, 1470.0, 956.0), 1., false),
             (840.0, 536.0)
         );
     }
