@@ -173,17 +173,25 @@ fn open_main_now(app: &AppHandle, action: Option<EntryAction>) {
         builder = builder.skip_taskbar(crate::settings::hide_app_icon(app));
     }
 
-    // 恢复用户上次调整过的窗口大小与位置
-    if let Some(bounds) = crate::settings::load_window_bounds(app) {
-        builder = builder
-            .position(bounds.x, bounds.y)
-            .inner_size(bounds.width, bounds.height);
-    } else {
-        builder = builder.inner_size(780.0, 560.0);
-    }
-
-    match builder.build() {
-        Ok(window) => watch_config_close(app, &window),
+    // 创建时系统会按初始屏幕限高。先移至目标屏，再设置尺寸，避免跨屏恢复被截断。
+    let bounds = crate::settings::load_window_bounds(app);
+    match builder
+        .visible(false)
+        .inner_size(780.0, 560.0)
+        .center()
+        .build()
+    {
+        Ok(window) => {
+            if let Some(bounds) = bounds {
+                if let Err(error) = bounds.restore(&window) {
+                    eprintln!("恢复窗口位置失败: {error}");
+                    let _ = window.center();
+                }
+            }
+            watch_config_close(app, &window);
+            let _ = window.show();
+            let _ = window.set_focus();
+        }
         Err(err) => eprintln!("打开主界面失败: {err}"),
     }
 }

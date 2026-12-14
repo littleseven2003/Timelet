@@ -296,6 +296,10 @@ pub async fn settings_set(
 // 主界面窗口的边界（逻辑坐标），用于关闭后恢复
 #[derive(Debug, Serialize, Deserialize)]
 pub struct WindowBounds {
+    #[serde(skip)]
+    scale: f64,
+    #[serde(default)]
+    monitor: Option<String>,
     pub x: f64,
     pub y: f64,
     pub width: f64,
@@ -304,10 +308,19 @@ pub struct WindowBounds {
 
 pub fn save_window_bounds(app: &AppHandle, window: &tauri::WebviewWindow) -> Result<(), String> {
     let scale = window.scale_factor().map_err(|e| e.to_string())?;
+    if !scale.is_finite() || scale <= 0.0 {
+        return Err("无效的窗口缩放比例".into());
+    }
     let size = window.inner_size().map_err(|e| e.to_string())?;
     let position = window.outer_position().map_err(|e| e.to_string())?;
 
     let bounds = WindowBounds {
+        scale,
+        monitor: window
+            .current_monitor()
+            .ok()
+            .flatten()
+            .and_then(|m| m.name().cloned()),
         x: position.x as f64 / scale,
         y: position.y as f64 / scale,
         width: size.width as f64 / scale,
@@ -324,17 +337,124 @@ pub fn save_window_bounds(app: &AppHandle, window: &tauri::WebviewWindow) -> Res
     Ok(())
 }
 
+impl WindowBounds {
+    fn work_area(monitor: &tauri::Monitor) -> Option<Self> {
+        let scale = monitor.scale_factor();
+        if !scale.is_finite() || scale <= 0.0 {
+            return None;
+        }
+        let area = monitor.work_area();
+        let origin = area.position.to_logical::<f64>(scale);
+        let size = area.size.to_logical::<f64>(scale);
+        Some(Self {
+            scale,
+            monitor: monitor.name().cloned(),
+            x: origin.x,
+            y: origin.y,
+            width: size.width,
+            height: size.height,
+        })
+    }
+
+    fn contains(&self, saved: &Self) -> bool {
+        saved.x >= self.x
+            && saved.x < self.x + self.width
+            && saved.y >= self.y
+            && saved.y < self.y + self.height
+    }
+
+    fn fit(&self, saved: Option<&Self>) -> Self {
+        // 非覆盖式标题栏与边框占用额外的工作区。
+        let (frame_w, frame_h) = if cfg!(target_os = "macos") {
+            (0., 0.)
+        } else {
+            (16., 48.)
+        };
+        let width = saved
+            .map_or(780., |b| b.width)
+            .clamp(375., (self.width - frame_w).max(375.));
+        let height = saved
+            .map_or(560., |b| b.height)
+            .clamp(520., (self.height - frame_h).max(520.));
+        let dx = (self.width - width - frame_w).max(0.);
+        let dy = (self.height - height - frame_h).max(0.);
+        let anchor = saved.filter(|b| self.contains(b));
+        Self {
+            scale: self.scale,
+            monitor: self.monitor.clone(),
+            width,
+            height,
+            x: anchor.map_or(self.x + dx / 2., |b| b.x.min(self.x + dx)),
+            y: anchor.map_or(self.y + dy / 2., |b| b.y.min(self.y + dy)),
+        }
+    }
+
+    pub fn restore(&self, window: &tauri::WebviewWindow) -> tauri::Result<()> {
+        let position = tauri::LogicalPosition::new(self.x, self.y);
+        // Windows 的虚拟桌面坐标为物理像素，创建时的 DPI 可能属于另一块屏幕。
+        #[cfg(target_os = "windows")]
+        let position = position.to_physical::<i32>(self.scale);
+        window.set_position(position)?;
+        window.set_size(tauri::LogicalSize::new(self.width, self.height))?;
+        window.set_position(position)
+    }
+}
+
 pub fn load_window_bounds(app: &AppHandle) -> Option<WindowBounds> {
-    let mut file = app.path().app_data_dir().expect("无法定位应用数据目录");
-    file.push(WINDOW_STATE_FILE);
-    let text = fs::read_to_string(file).ok()?;
-    serde_json::from_str(&text).ok()
+    let file = app.path().app_data_dir().ok()?.join(WINDOW_STATE_FILE);
+    let saved = fs::read(file)
+        .ok()
+        .and_then(|data| serde_json::from_slice::<WindowBounds>(&data).ok())
+        .filter(|b| b.width > 0. && b.height > 0.);
+    let monitors = app.available_monitors().ok()?;
+    let areas: Vec<_> = monitors
+        .iter()
+        .filter_map(WindowBounds::work_area)
+        .collect();
+    let target = saved.as_ref().and_then(|b| {
+        areas
+            .iter()
+            .filter(|a| b.monitor.is_none() || a.monitor == b.monitor)
+            .max_by_key(|a| a.contains(b))
+            .filter(|a| b.monitor.is_some() || a.contains(b))
+    });
+    let primary = app
+        .primary_monitor()
+        .ok()
+        .flatten()
+        .as_ref()
+        .and_then(WindowBounds::work_area);
+    let area = target.or(primary.as_ref()).or(areas.first())?;
+    Some(area.fit(saved.as_ref()))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::sync::atomic::{AtomicU64, Ordering};
+
+    #[test]
+    fn restore_legacy_bounds_after_display_change() {
+        let mut saved: WindowBounds =
+            serde_json::from_str(r#"{"x":3200,"y":-600,"width":3840,"height":2160}"#).unwrap();
+        let area = WindowBounds {
+            scale: 2.,
+            monitor: None,
+            x: -1280.,
+            y: 24.,
+            width: 1280.,
+            height: 800.,
+        };
+        let fit = area.fit(Some(&saved));
+        assert_eq!((fit.x, fit.y), (-1280., 24.));
+        assert!(fit.width <= area.width && fit.height <= area.height);
+        saved.width = 780.;
+        saved.height = 560.;
+        assert_eq!(area.fit(Some(&saved)).x, area.fit(None).x);
+        saved.x = -1200.;
+        saved.y = 80.;
+        assert_eq!(area.fit(Some(&saved)).x, -1200.);
+    }
 
     fn save(
         store: &SettingsStore,

@@ -147,8 +147,8 @@ const arcValueParts = computed(() => {
   grid-template-columns: minmax(0, 1fr) 122px;
   align-items: center;
   gap: 18px;
-  min-height: 126px;
-  padding: 14px 20px;
+  min-height: clamp(126px, 18dvh, 194px);
+  padding: 14px clamp(20px, 2.5vw, 36px);
   border: 1px solid var(--ts-line);
   border-radius: 14px 14px 26px 14px;
   background: var(--ts-focus);

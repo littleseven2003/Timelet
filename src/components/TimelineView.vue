@@ -100,9 +100,6 @@ function endpoint(date: Date, timed: boolean) {
 </template>
 
 <style scoped>
-.timeline {
-  max-width: 54rem;
-}
 .timeline__section {
   position: relative;
   border-inline-start: 1px solid var(--ts-line);
