@@ -229,10 +229,11 @@ const arcValueParts = computed(() => {
 }
 .arc__number {
   position: absolute;
-  top: 25px;
-  left: 50%;
+  /* SVG viewBox 144×134，圆心 (70, 65)，等比居中适配 122×112 的容器。 */
+  top: calc(65 / 134 * 100%);
+  left: calc(50% - 2 * 112px / 134);
   width: 64px;
-  transform: translateX(-50%);
+  transform: translate(-50%, -50%);
   text-align: center;
   font-size: 34px;
   line-height: 1;
@@ -248,8 +249,6 @@ const arcValueParts = computed(() => {
   color: var(--ts-text-2);
 }
 .arc__number--timed {
-  top: 19px;
-  height: 62px;
   display: flex;
   flex-direction: column;
   align-items: center;

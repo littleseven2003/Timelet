@@ -94,6 +94,7 @@ const selectedGroupId = ref<string | null>(null);
 const expanded = ref<string | null>(null);
 const actionError = ref('');
 const message = ref('');
+const messageId = ref(0);
 const undo = ref<(() => Promise<void>) | null>(null);
 const editing = ref<Entry | null>(null);
 const editingNearIsle = ref(false);
@@ -293,7 +294,7 @@ function closeReminder(id: string) {
 }
 async function revokeOccurrence(entry: Entry, occurrence: Occurrence) {
   if (await revoke(entry, occurrence)) {
-    message.value = t('reminder.revoked');
+    showMessage(t('reminder.revoked'));
     await nextTick();
     completedHeading.value?.focus();
   }
@@ -304,13 +305,17 @@ function occurrenceDate(occurrence: Occurrence) {
     timeStyle: 'short',
   });
 }
+function showMessage(text: string) {
+  messageId.value++;
+  message.value = text;
+  undo.value = null;
+}
 async function run(action: () => Promise<void>, success?: string) {
   actionError.value = '';
   try {
     await action();
     if (success) {
-      message.value = success;
-      undo.value = null;
+      showMessage(success);
     }
     return true;
   } catch (cause) {
@@ -348,8 +353,7 @@ function leave(action: () => void | Promise<void>) {
         pendingDialog.value = null;
         await action();
         if (canSave && !discard) {
-          message.value = t('common.saved');
-          undo.value = null;
+          showMessage(t('common.saved'));
         }
       },
     };
@@ -534,7 +538,7 @@ function askRemove(entry: Entry) {
     danger: true,
     run: async () => {
       await remove(entry.id);
-      message.value = t('config.deleted');
+      showMessage(t('config.deleted'));
       undo.value = async () => {
         if (entries.value.some((e) => e.id === entry.id)) throw new Error(t('config.undoConflict'));
         const groupId = groupNameFor(entry) ? entry.groupId : undefined;
@@ -622,7 +626,7 @@ watch(active, () => {
       .join();
     if (current !== previous) {
       orderDraft.value = null;
-      message.value = t('config.orderChanged');
+      showMessage(t('config.orderChanged'));
     }
   }
 });
@@ -658,7 +662,7 @@ async function consumePending() {
     if (!action) return;
     if (action.kind === 'list' || action.kind === 'reminders') {
       if (dirty.value || orderDraft.value) {
-        message.value = t('config.draftKept');
+        showMessage(t('config.draftKept'));
         return;
       }
       navigate('now', false);
@@ -809,21 +813,18 @@ onBeforeUnmount(() => {
       </FeedbackToast>
       <FeedbackToast
         v-if="message"
+        :key="messageId"
         :message="message"
         @dismiss="
           message = '';
           undo = null;
         "
       >
-        <button
-          v-if="undo"
-          class="btn"
-          type="button"
-          :disabled="busy || !!error"
-          @click="performUndo"
-        >
-          {{ t('config.undo') }}
-        </button>
+        <template v-if="undo" #default>
+          <button class="btn" type="button" :disabled="busy || !!error" @click="performUndo">
+            {{ t('config.undo') }}
+          </button>
+        </template>
       </FeedbackToast>
     </div>
     <main ref="mainContent" class="main-content">
