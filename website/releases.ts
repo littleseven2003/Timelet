@@ -12,10 +12,10 @@ export const platforms = [
   { name: 'Windows · x64', file: 'windows-x64-setup.exe' },
   { name: 'Windows · ARM64', file: 'windows-arm64-setup.exe' },
 ];
-export const fallback = { stable: '0.1.0', beta: '0.2.0-beta.3' };
+export const fallback = { stable: '0.2.0', beta: '0.2.0-beta.3' };
 export type Channel = keyof typeof fallback;
 export function available(version: string, index: number) {
-  return index === 0 || version !== fallback.stable;
+  return index === 0 || version !== '0.1.0';
 }
 function via(index: number, url: string) {
   return index === 0 ? url : 'https://' + routes[index] + '/' + url;
