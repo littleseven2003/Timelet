@@ -2,6 +2,7 @@ mod backup;
 mod persistence;
 mod reminder_commands;
 pub mod reminders;
+mod scaling;
 #[cfg(any(target_os = "macos", test))]
 mod scheduler;
 mod settings;

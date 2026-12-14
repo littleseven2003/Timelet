@@ -113,7 +113,10 @@ function toggleJump(part: 'year' | 'month') {
   jump.value = part;
   focusedOption.value =
     part === 'year' ? yearOptions.value.indexOf(viewYear.value) : viewMonth.value;
-  void nextTick(() => focusJumpOption());
+  void nextTick(() => {
+    focusJumpOption();
+    jumpPanel.value?.scrollIntoView({ block: 'nearest' });
+  });
 }
 
 function focusJumpOption() {

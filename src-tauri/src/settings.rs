@@ -1,4 +1,5 @@
 use crate::persistence::{DataFile, Document};
+use crate::scaling::{display_zoom, fit_zoom, CONFIG};
 use crate::storage::{Entry, EntryStore, Store};
 use std::fs;
 use std::path::PathBuf;
@@ -298,6 +299,9 @@ pub async fn settings_set(
 pub struct WindowBounds {
     #[serde(skip)]
     scale: f64,
+    #[serde(skip)]
+    zoom: f64,
+    automatic: Option<bool>,
     #[serde(default)]
     monitor: Option<String>,
     pub x: f64,
@@ -314,17 +318,25 @@ pub fn save_window_bounds(app: &AppHandle, window: &tauri::WebviewWindow) -> Res
     let size = window.inner_size().map_err(|e| e.to_string())?;
     let position = window.outer_position().map_err(|e| e.to_string())?;
 
+    let monitor = window.current_monitor().ok().flatten();
+    let logical = size.to_logical::<f64>(scale);
+    let automatic = monitor
+        .as_ref()
+        .and_then(WindowBounds::work_area)
+        .map(|area| {
+            let default = area.fit(None);
+            (default.width - logical.width).abs() < 0.5
+                && (default.height - logical.height).abs() < 0.5
+        });
     let bounds = WindowBounds {
         scale,
-        monitor: window
-            .current_monitor()
-            .ok()
-            .flatten()
-            .and_then(|m| m.name().cloned()),
+        zoom: 1.,
+        automatic,
+        monitor: monitor.and_then(|m| m.name().cloned()),
         x: position.x as f64 / scale,
         y: position.y as f64 / scale,
-        width: size.width as f64 / scale,
-        height: size.height as f64 / scale,
+        width: logical.width,
+        height: logical.height,
     };
     let text = serde_json::to_string_pretty(&bounds).map_err(|e| e.to_string())?;
 
@@ -348,6 +360,8 @@ impl WindowBounds {
         let size = area.size.to_logical::<f64>(scale);
         Some(Self {
             scale,
+            zoom: display_zoom(*monitor.size(), scale),
+            automatic: None,
             monitor: monitor.name().cloned(),
             x: origin.x,
             y: origin.y,
@@ -370,17 +384,28 @@ impl WindowBounds {
         } else {
             (16., 48.)
         };
-        let width = saved
-            .map_or(780., |b| b.width)
-            .clamp(375., (self.width - frame_w).max(375.));
-        let height = saved
-            .map_or(560., |b| b.height)
-            .clamp(520., (self.height - frame_h).max(520.));
+        let available_w = (self.width - frame_w).max(375.);
+        let available_h = (self.height - frame_h).max(520.);
+        let zoom = fit_zoom(CONFIG, self.zoom, available_w, available_h).max(1.);
+        // 旧状态只有尺寸，恰好等于旧默认值时才跟随屏幕升级。
+        let manual = saved.filter(|b| !b.automatic.unwrap_or((b.width, b.height) == CONFIG));
+        let width = manual
+            .map_or((CONFIG.0 * zoom).floor(), |b| b.width)
+            .clamp(375., available_w);
+        let height = manual
+            .map_or((CONFIG.1 * zoom).floor(), |b| b.height)
+            .clamp(520., available_h);
         let dx = (self.width - width - frame_w).max(0.);
         let dy = (self.height - height - frame_h).max(0.);
-        let anchor = saved.filter(|b| self.contains(b));
+        let anchor = saved.filter(|b| {
+            self.contains(b)
+                && (manual.is_some()
+                    || ((b.width - width).abs() < 0.5 && (b.height - height).abs() < 0.5))
+        });
         Self {
             scale: self.scale,
+            zoom,
+            automatic: Some(manual.is_none()),
             monitor: self.monitor.clone(),
             width,
             height,
@@ -439,6 +464,8 @@ mod tests {
             serde_json::from_str(r#"{"x":3200,"y":-600,"width":3840,"height":2160}"#).unwrap();
         let area = WindowBounds {
             scale: 2.,
+            zoom: 1.,
+            automatic: None,
             monitor: None,
             x: -1280.,
             y: 24.,
@@ -454,6 +481,37 @@ mod tests {
         saved.x = -1200.;
         saved.y = 80.;
         assert_eq!(area.fit(Some(&saved)).x, -1200.);
+    }
+
+    #[test]
+    fn automatic_and_manual_bounds_round_trip_across_displays() {
+        let mut area = WindowBounds {
+            scale: 1.,
+            zoom: 1.6,
+            automatic: None,
+            monitor: None,
+            x: -3840.,
+            y: 30.,
+            width: 3840.,
+            height: 2100.,
+        };
+        let mut state: WindowBounds =
+            serde_json::from_str(r#"{"x":0,"y":0,"width":780,"height":560}"#).unwrap();
+        for _ in 0..5 {
+            let next = area.fit(Some(&state));
+            assert_eq!((next.width, next.height), (1248., 896.));
+            assert_eq!((next.x, next.y), (area.fit(None).x, area.fit(None).y));
+            state = serde_json::from_str(&serde_json::to_string(&next).unwrap()).unwrap();
+        }
+        area.zoom = 1.2;
+        assert_eq!(area.fit(Some(&state)).width, 936.);
+        state.automatic = Some(false);
+        state.width = 375.;
+        state.height = 560.;
+        assert_eq!(area.fit(Some(&state)).width, 375.);
+        area.height = 650.;
+        let fitted = area.fit(None);
+        assert!(fitted.height <= 650. && fitted.width <= 906.);
     }
 
     fn save(
