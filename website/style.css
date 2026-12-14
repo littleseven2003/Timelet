@@ -18,6 +18,21 @@ body {
     sans-serif;
   font-variant-numeric: tabular-nums;
 }
+@property --water {
+  syntax: '<color>';
+  inherits: true;
+  initial-value: #b5e8e3;
+}
+@property --air {
+  syntax: '<color>';
+  inherits: true;
+  initial-value: #edf9fa;
+}
+@property --bg {
+  syntax: '<color>';
+  inherits: true;
+  initial-value: #fbfefd;
+}
 #top {
   --bg: #fbfefd;
   --ink: #10394a;
@@ -148,8 +163,9 @@ svg {
   justify-content: space-between;
   padding: clamp(74px, 7vw, 112px) 0 clamp(100px, 10vw, 160px);
 }
-.shot,
-.lagoon img {
+.shot {
+  position: relative;
+  overflow: hidden;
   width: 100%;
   height: auto;
   display: block;
@@ -205,19 +221,16 @@ h3 {
 }
 .showcase {
   display: grid;
-  grid-template-columns: 37% 1fr;
+  grid-template-columns: 38% 1fr;
   gap: 6%;
 }
 .lagoon {
   display: grid;
   place-items: center;
-  padding: 32px;
+  padding: 22px;
   border-radius: 28px;
 }
-.lagoon img {
-  max-width: 300px;
-  border-radius: 18px;
-}
+
 .items {
   display: grid;
   grid-template-columns: 1fr 1fr;
@@ -334,7 +347,7 @@ summary:after {
   color: var(--sea);
 }
 details[open] summary:after {
-  content: '−';
+  transform: rotate(45deg);
 }
 .flow {
   margin: 20px 0;
@@ -373,7 +386,7 @@ details[open] summary:after {
   }
   .showcase {
     gap: 4%;
-    grid-template-columns: 34% 1fr;
+    grid-template-columns: 39% 1fr;
   }
   .lagoon {
     padding: 16px;
@@ -423,7 +436,8 @@ details[open] summary:after {
   .intro p {
     margin: 18px auto 24px;
   }
-  .shot {
+  .frame {
+    width: 100%;
     max-width: 600px;
     margin: auto;
     border-radius: 9px;
@@ -435,7 +449,7 @@ details[open] summary:after {
     margin-bottom: 26px;
   }
   .lagoon {
-    padding: 28px;
+    padding: 12px;
   }
   .packages {
     grid-template-columns: 1fr 1fr;
@@ -503,5 +517,230 @@ details[open] summary:after {
   .packages div + div {
     border-left: 0;
     border-top: 1px solid var(--edge);
+  }
+}
+.hero {
+  overflow: hidden;
+}
+.hero::before,
+.hero::after {
+  content: '';
+  position: absolute;
+  pointer-events: none;
+  width: 48%;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: radial-gradient(closest-side, var(--water), transparent);
+  top: -38%;
+  left: 20%;
+  opacity: 0.62;
+}
+.hero::after {
+  top: 34%;
+  left: 58%;
+  background: radial-gradient(closest-side, var(--bg), transparent);
+}
+.intro {
+  z-index: 1;
+}
+.badge {
+  display: inline-block;
+  padding: 4px 13px;
+  margin-bottom: 20px;
+  font-size: 13px;
+  border: 1px solid var(--edge);
+  background: var(--paper);
+  border-radius: 24px;
+}
+
+.shot img {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+.shot img + img,
+.shot::after {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+}
+.dark .shot img + img {
+  opacity: 1;
+}
+.shot::after {
+  content: '';
+  background: radial-gradient(
+    circle at calc(var(--x, 0.5) * 100%) calc(var(--y, 0.5) * 100%),
+    #fff3,
+    transparent 48%
+  );
+  pointer-events: none;
+}
+.items article,
+li {
+  padding: 10px;
+  margin: -10px;
+  border: 1px solid transparent;
+  border-radius: 18px;
+}
+summary::after {
+  display: block;
+}
+@media (hover: hover) {
+  .items article:hover,
+  li:hover {
+    border-color: var(--edge);
+    background: var(--paper);
+    box-shadow: 0 9px 28px var(--shadow);
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  header,
+  .tint,
+  .theme,
+  .demo,
+  .island,
+  .tabs,
+  .packages,
+  select,
+  button,
+  a,
+  article,
+  li,
+  summary::after,
+  .flow,
+  .modes {
+    transition:
+      color 0.28s,
+      background-color 0.28s,
+      border-color 0.28s,
+      box-shadow 0.28s,
+      transform 0.28s;
+  }
+  #top {
+    transition:
+      --water 0.42s,
+      --air 0.42s,
+      --bg 0.42s,
+      color 0.28s;
+  }
+  .hero::before,
+  .hero::after {
+    animation: drift 12s ease-in-out infinite alternate;
+  }
+  .hero::after {
+    animation-delay: -8s;
+  }
+  .waves path {
+    animation: swell 10s ease-in-out infinite alternate;
+  }
+  .pitch > *,
+  .frame,
+  .packages,
+  .checks {
+    animation: rise 0.65s cubic-bezier(0.2, 0.7, 0.2, 1) backwards;
+  }
+  .pitch h1 {
+    animation-delay: 0.09s;
+  }
+  .pitch p {
+    animation-delay: 0.17s;
+  }
+  .pitch .cta,
+  .pitch .more {
+    animation-delay: 0.24s;
+  }
+  .pitch small {
+    animation-delay: 0.32s;
+  }
+  .frame {
+    animation-delay: 0.28s;
+  }
+  .shot {
+    transition: transform 0.32s ease-out;
+  }
+  .shot img + img,
+  .shot::after {
+    transition: opacity 0.42s;
+  }
+  @media (hover: hover) {
+    .frame:hover .shot {
+      transform: perspective(1100px) rotateX(calc((0.5 - var(--y, 0.5)) * 5deg))
+        rotateY(calc((var(--x, 0.5) - 0.5) * 7deg));
+    }
+    .frame:hover .shot::after {
+      opacity: 1;
+    }
+    .items article:hover,
+    li:hover,
+    .cta:hover {
+      transform: translateY(-3px);
+    }
+  }
+  .theme:hover {
+    transform: rotate(18deg);
+  }
+  .dark .theme svg {
+    transform: rotate(90deg);
+  }
+  .theme svg {
+    transition: transform 0.4s;
+  }
+  select:focus {
+    box-shadow: 0 0 0 4px var(--water);
+  }
+  .reveal:not(.visible):not(:focus-within) {
+    opacity: 0;
+  }
+  .reveal.visible {
+    animation: rise 0.55s ease-out backwards;
+  }
+  .reveal.visible:nth-child(3n + 2) {
+    animation-delay: 0.08s;
+  }
+  .reveal.visible:nth-child(3n) {
+    animation-delay: 0.16s;
+  }
+  details::details-content {
+    interpolate-size: allow-keywords;
+    overflow: hidden;
+    height: 0;
+    opacity: 0;
+    transition:
+      height 0.3s,
+      opacity 0.25s,
+      content-visibility 0.3s allow-discrete;
+  }
+  details[open]::details-content {
+    height: auto;
+    opacity: 1;
+  }
+}
+@keyframes rise {
+  from {
+    opacity: 0;
+    translate: 0 14px;
+  }
+}
+@keyframes drift {
+  to {
+    transform: translate(25%, 18%) scale(1.25);
+  }
+}
+@keyframes swell {
+  from {
+    transform: translate(-30px, -16px);
+  }
+  to {
+    transform: translate(30px, 16px);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  #top,
+  #top *,
+  #top *::before,
+  #top *::after {
+    transition: none !important;
+    animation: none !important;
   }
 }

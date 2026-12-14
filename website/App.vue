@@ -1,9 +1,9 @@
 <script setup lang="ts">
-import { ref, computed } from 'vue';
+import { ref, computed, onMounted, onUnmounted } from 'vue';
 import logo from '../src/assets/app-icon.png';
 import lightShot from '../docs/images/main-light.png';
 import darkShot from '../docs/images/main-dark.png';
-import panel from '../docs/images/panel.png';
+import LiveShowcase from './LiveShowcase.vue';
 import {
   repo,
   routes,
@@ -15,6 +15,33 @@ import {
   refresh,
   type Channel,
 } from './releases';
+
+const motion = matchMedia('(prefers-reduced-motion: no-preference)');
+function tilt(event: PointerEvent) {
+  if (!motion.matches || event.pointerType !== 'mouse') return;
+  const frame = event.currentTarget as HTMLElement;
+  const rect = frame.getBoundingClientRect();
+  frame.style.setProperty('--x', String((event.clientX - rect.left) / rect.width));
+  frame.style.setProperty('--y', String((event.clientY - rect.top) / rect.height));
+}
+let observer: IntersectionObserver | undefined;
+onMounted(() => {
+  if (!motion.matches || !('IntersectionObserver' in window)) return;
+  observer = new IntersectionObserver((entries) => {
+    for (const entry of entries) {
+      if (!entry.isIntersecting) continue;
+      entry.target.classList.add('visible');
+      observer?.unobserve(entry.target);
+    }
+  });
+  for (const element of document.querySelectorAll(
+    '.items article, #guide li, #faq details, .lagoon',
+  )) {
+    element.classList.add('reveal');
+    observer.observe(element);
+  }
+});
+onUnmounted(() => observer?.disconnect());
 
 const system = matchMedia('(prefers-color-scheme: dark)');
 const dark = ref(system.matches);
@@ -121,6 +148,7 @@ const answers = [
           <path
             v-for="n in 25"
             :key="n"
+            :style="{ animationDelay: -n * 0.42 + 's' }"
             :d="
               'M-50 ' +
               (45 + n * 8) +
@@ -138,7 +166,8 @@ const answers = [
           />
         </svg>
         <div class="wrap intro">
-          <div>
+          <div class="pitch">
+            <a class="badge" href="#features">实时体验 Timelet ↓</a>
             <h1>重要的日子，<br />抬眼就能看见。</h1>
             <p>时屿住在电脑的菜单栏里，帮你倒数期待的日子，记下坚持的天数，到点提醒你。</p>
             <a class="cta" :href="heroUrl"
@@ -155,27 +184,28 @@ const answers = [
             >
             <small v-else>适用于 Mac 和 Windows 电脑 · 免费开源</small>
           </div>
-          <img
-            class="shot"
-            :src="dark ? darkShot : lightShot"
-            alt="时屿主窗口，海岛旅行倒数、归还图书提醒与航海日记正数日"
-            width="1080"
-            height="760"
-          />
+          <div
+            class="frame"
+            @pointermove="tilt"
+            @pointerleave="($event.currentTarget as HTMLElement).removeAttribute('style')"
+          >
+            <div class="shot">
+              <img
+                :src="lightShot"
+                alt="时屿主窗口，海岛旅行倒数、归还图书提醒与航海日记正数日"
+                width="1080"
+                height="760"
+              />
+              <img :src="darkShot" alt="" width="1080" height="760" />
+            </div>
+          </div>
         </div>
       </section>
 
       <section id="features" class="wrap block">
         <h2>从菜单栏，看见每一天</h2>
         <div class="showcase">
-          <div class="lagoon">
-            <img
-              :src="panel"
-              width="320"
-              height="420"
-              alt="快捷面板中，海岛旅行置顶为近屿，右上角是加号"
-            />
-          </div>
+          <LiveShowcase />
           <div class="items">
             <article v-for="[title, copy] in features" :key="title">
               <h3>{{ title }}</h3>
@@ -216,7 +246,7 @@ const answers = [
                   : '日常使用建议选择正式版。'
             }}
           </p>
-          <div class="packages">
+          <div :key="channel + line" class="packages">
             <div v-for="(platform, i) in platforms" :key="platform.file">
               <strong>{{ platform.name }}</strong>
               <small
@@ -232,7 +262,7 @@ const answers = [
               <button v-else @click="channel = 'beta'">查看测试版 →</button>
             </div>
           </div>
-          <div class="checks">
+          <div :key="line" class="checks">
             <a :href="download(version, line)">文件校验清单 SHA256SUMS.txt ↓</a
             ><span>{{
               line
