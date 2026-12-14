@@ -7,6 +7,7 @@ node_modules/
 
 # 前端构建产物（Cargo 与 Tauri 生成目录由 src-tauri/.gitignore 管理）
 /dist/
+/website/dist/
 /dist-ssr/
 *.tsbuildinfo
 
