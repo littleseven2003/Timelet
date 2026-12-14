@@ -14,13 +14,18 @@ test('only accept newer versions in the requested channel', () => {
 
 test('v0.1.0 only shipped the Apple Silicon installer', () => {
   assert.deepEqual(
-    platforms.map((_, i) => available(fallback.stable, i)),
+    platforms.map((_, i) => available('0.1.0', i)),
     [true, false, false, false],
   );
   assert.equal(
-    download(fallback.stable, 0, platforms[0].file),
+    download('0.1.0', 0, platforms[0].file),
     'https://github.com/littleseven2003/Timelet/releases/download/v0.1.0/Timelet-0.1.0-macos-arm64.dmg',
   );
+});
+
+test('stable fallback covers all four installers', () => {
+  assert.equal(fallback.stable, '0.2.0');
+  platforms.forEach((_, i) => assert.ok(available(fallback.stable, i)));
 });
 
 test('each route keeps the release path for all installers and checksums', () => {

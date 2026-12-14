@@ -211,7 +211,7 @@ const answers = [
             {{
               channel === 'beta'
                 ? '可抢先体验新功能，建议先备份记录。'
-                : version === fallback.stable
+                : !available(version, 1)
                   ? '本次正式版仅适用于 Apple 芯片 Mac。其他电脑可选测试版。'
                   : '日常使用建议选择正式版。'
             }}
