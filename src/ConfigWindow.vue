@@ -29,6 +29,7 @@ import {
   nextStructureBoundary,
   sortEntries,
 } from './utils/entries';
+import { subscribeNativeEvent } from './utils/appActivity';
 import { shouldAnnounceUpdate } from './utils/updater';
 import IslandAtmosphere from './components/IslandAtmosphere.vue';
 import FeaturedEntry from './components/FeaturedEntry.vue';
@@ -86,8 +87,8 @@ const now = useClock();
 type Nav = 'now' | EntryType | 'completed' | 'archive' | 'settings' | 'about';
 const nav = ref<Nav>('now');
 const updatesFocus = ref(0);
-let pendingUpdatesFocus = false;
-const startupNotice = ref(false);
+const dismissedVersion = ref<string>();
+let stopUpdates: UnlistenFn | undefined;
 const search = ref('');
 const view = ref<'list' | 'timeline'>('list');
 const selectedGroupId = ref<string | null>(null);
@@ -361,7 +362,7 @@ function leave(action: () => void | Promise<void>) {
     void action();
   }
 }
-function navigate(key: Nav, keepGroup = true) {
+function navigate(key: Nav, keepGroup = true, focusUpdates = false) {
   leave(() => {
     nav.value = key;
     editing.value = null;
@@ -372,69 +373,51 @@ function navigate(key: Nav, keepGroup = true) {
     actionError.value = '';
     message.value = '';
     undo.value = null;
-    if (key === 'settings') {
-      startupNotice.value = false;
-      if (pendingUpdatesFocus) {
-        pendingUpdatesFocus = false;
-        updatesFocus.value++;
-      }
-    }
-    resetContentScroll();
+    if (focusUpdates) {
+      dismissUpdate();
+      updatesFocus.value++;
+    } else resetContentScroll();
   });
 }
+
 const startupUpdate = computed(() => {
-  const next = updater.update.value;
-  if (!startupNotice.value || !next) return null;
-  return next.version === settings.value.ignoredUpdateVersion ? null : next;
+  if (!settings.value.autoCheckUpdates || nav.value === 'settings') return null;
+  return shouldAnnounceUpdate(
+    updater.result.value,
+    settings.value.ignoredUpdateVersion,
+    dismissedVersion.value,
+  )
+    ? updater.update.value
+    : null;
 });
 
-let startupTimer: ReturnType<typeof setTimeout> | undefined;
-let startupScheduled = false;
-
-function openUpdates() {
-  pendingUpdatesFocus = true;
-  navigate('settings');
-}
-
-function scheduleStartupUpdateCheck() {
-  if (startupScheduled || !settingsLoaded.value) return;
-  startupScheduled = true;
-  if (!settings.value.autoCheckUpdates) return;
-  startupTimer = setTimeout(runStartupUpdateCheck, 3000);
-}
-
-function runStartupUpdateCheck() {
-  startupTimer = undefined;
-  if (!settings.value.autoCheckUpdates || !settingsLoaded.value) return;
-  // 设置保存尚未结束时 updater_check 可能读到旧通道或旧来源，等保存完成再检查。
-  if (settingsBusy.value) {
-    startupTimer = setTimeout(runStartupUpdateCheck, 400);
-    return;
-  }
-  if (updater.checking.value || updater.result.value) return;
-  void updater.check().then(() => {
-    if (shouldAnnounceUpdate(updater.result.value, settings.value.ignoredUpdateVersion)) {
-      startupNotice.value = true;
-    }
+function dismissUpdate() {
+  const version = updater.update.value?.version;
+  if (!version) return;
+  dismissedVersion.value = version;
+  void invoke('updater_dismiss', { version }).catch(() => {
+    // IPC 不可用时，当前窗口仍保留关闭状态。
   });
 }
 
-watch(
-  [settingsLoaded, () => settings.value.autoCheckUpdates],
-  () => {
-    if (!settingsLoaded.value) return;
-    if (!settings.value.autoCheckUpdates) {
-      if (startupTimer) {
-        clearTimeout(startupTimer);
-        startupTimer = undefined;
-      }
-      startupScheduled = true;
-      return;
-    }
-    scheduleStartupUpdateCheck();
-  },
-  { immediate: true },
-);
+function openUpdates() {
+  navigate('settings', true, true);
+}
+
+let pendingCheck = false;
+function checkAutomatically() {
+  pendingCheck = settingsBusy.value;
+  if (pendingCheck || !settingsLoaded.value || !settings.value.autoCheckUpdates) return;
+  void updater.check(true);
+}
+
+watch(settingsBusy, (busy) => {
+  if (!busy && pendingCheck) checkAutomatically();
+});
+
+watch([settingsLoaded, () => settings.value.autoCheckUpdates], checkAutomatically, {
+  immediate: true,
+});
 
 function selectGroup(id: string | null) {
   if (selectedGroupId.value === id) return;
@@ -676,6 +659,11 @@ async function consumePending() {
 }
 onMounted(async () => {
   void updater.loadCurrentVersion();
+  window.addEventListener('focus', checkAutomatically);
+  const subscription = subscribeNativeEvent('timelet://updates-checked', checkAutomatically);
+  stopUpdates = subscription.stop;
+  // 监听不可用时仍在窗口获焦时读取后台缓存。
+  void subscription.ready.catch(() => undefined);
   window.addEventListener('keydown', keydown);
   try {
     const stop = await listen('open-entry-action', () => {
@@ -708,7 +696,8 @@ onMounted(async () => {
 });
 onBeforeUnmount(() => {
   disposed = true;
-  if (startupTimer) clearTimeout(startupTimer);
+  stopUpdates?.();
+  window.removeEventListener('focus', checkAutomatically);
   stopAction?.();
   stopClose?.();
   window.removeEventListener('keydown', keydown);
@@ -771,63 +760,71 @@ onBeforeUnmount(() => {
         </button>
       </nav>
     </aside>
-    <div id="workspace-toasts" class="toast-stack">
-      <FeedbackToast v-if="error" :message="error" :title="t('common.loadError')" error>
-        <button class="btn" type="button" :disabled="loading" @click="reload">
-          {{ t('common.retry') }}
-        </button>
-      </FeedbackToast>
-      <FeedbackToast v-if="settingsError && nav !== 'settings'" :message="settingsError" error>
-        <button class="btn" type="button" @click="retrySettings">{{ t('common.retry') }}</button>
-      </FeedbackToast>
-      <FeedbackToast
-        v-if="startupUpdate"
-        interactive
-        :title="t('settings.updates.startupTitle')"
-        :message="t('settings.updates.startupMessage', { version: startupUpdate.version })"
-        @activate="openUpdates"
-        @dismiss="startupNotice = false"
-      />
-      <FeedbackToast
-        v-if="reminderError && !editing"
-        :message="reminderError"
-        :title="t('reminder.actionError')"
-        error
-      >
-        <button class="btn" type="button" :disabled="reminderBusy" @click="reloadReminders">
-          {{ t('common.retry') }}
-        </button>
-      </FeedbackToast>
-      <FeedbackToast
-        v-if="actionError && !editing && !pendingDialog"
-        :message="actionError"
-        error
-        @dismiss="actionError = ''"
-      />
-      <FeedbackToast
-        v-if="nav === 'completed' && !editing && historyError"
-        :message="historyError"
-        error
-      >
-        <button class="btn" type="button" @click="historyRetry++">{{ t('common.retry') }}</button>
-      </FeedbackToast>
-      <FeedbackToast
-        v-if="message"
-        :key="messageId"
-        :message="message"
-        @dismiss="
-          message = '';
-          undo = null;
-        "
-      >
-        <template v-if="undo" #default>
-          <button class="btn" type="button" :disabled="busy || !!error" @click="performUndo">
-            {{ t('config.undo') }}
+    <main class="main-content">
+      <div class="notice-area">
+        <FeedbackToast
+          v-if="startupUpdate"
+          class="update-notice"
+          :message="t('settings.updates.startupMessage', { version: startupUpdate.version })"
+          @dismiss="dismissUpdate"
+        >
+          <button type="button" class="btn" @click="openUpdates">
+            {{ t('settings.updates.viewUpdate') }}
           </button>
-        </template>
-      </FeedbackToast>
-    </div>
-    <main ref="mainContent" class="main-content">
+        </FeedbackToast>
+        <div id="workspace-toasts" class="toast-stack">
+          <FeedbackToast v-if="error" :message="error" :title="t('common.loadError')" error>
+            <button class="btn" type="button" :disabled="loading" @click="reload">
+              {{ t('common.retry') }}
+            </button>
+          </FeedbackToast>
+          <FeedbackToast v-if="settingsError && nav !== 'settings'" :message="settingsError" error>
+            <button class="btn" type="button" @click="retrySettings">
+              {{ t('common.retry') }}
+            </button>
+          </FeedbackToast>
+          <FeedbackToast
+            v-if="reminderError && !editing"
+            :message="reminderError"
+            :title="t('reminder.actionError')"
+            error
+          >
+            <button class="btn" type="button" :disabled="reminderBusy" @click="reloadReminders">
+              {{ t('common.retry') }}
+            </button>
+          </FeedbackToast>
+          <FeedbackToast
+            v-if="actionError && !editing && !pendingDialog"
+            :message="actionError"
+            error
+            @dismiss="actionError = ''"
+          />
+          <FeedbackToast
+            v-if="nav === 'completed' && !editing && historyError"
+            :message="historyError"
+            error
+          >
+            <button class="btn" type="button" @click="historyRetry++">
+              {{ t('common.retry') }}
+            </button>
+          </FeedbackToast>
+          <FeedbackToast
+            v-if="message"
+            :key="messageId"
+            :message="message"
+            @dismiss="
+              message = '';
+              undo = null;
+            "
+          >
+            <template v-if="undo" #default>
+              <button class="btn" type="button" :disabled="busy || !!error" @click="performUndo">
+                {{ t('config.undo') }}
+              </button>
+            </template>
+          </FeedbackToast>
+        </div>
+      </div>
       <header
         v-if="!editing"
         class="page-header"
@@ -862,171 +859,145 @@ onBeforeUnmount(() => {
           </button>
         </div>
       </header>
-      <component
-        :is="EntryEditor"
-        v-if="editing && EntryEditor"
-        ref="editor"
-        :key="editing.id"
-        v-model="editing"
-        v-model:near-isle="editingNearIsle"
-        :is-new="isNew"
-        :now="now"
-        :groups="entryGroups"
-        :busy="busy"
-        :blocked="!!error || !loaded"
-        :error="actionError"
-        :near-isle-replacement="nearIsleReplacement"
-        @save="save"
-        @cancel="cancelEdit"
-      />
-      <p v-else-if="editing" class="empty" role="status">{{ t('common.loading') }}</p>
-      <template v-else-if="isList">
-        <div v-if="!orderDraft" class="list-toolbar">
-          <label class="search"
-            ><InterfaceSymbol name="search" /><input
-              v-model="search"
-              :aria-label="t('config.searchPlaceholder')"
-              :placeholder="t('config.searchPlaceholder')"
-              type="search"
-            />
-          </label>
-          <GroupManager
-            :key="nav"
-            :groups="entryGroups"
-            :selected-id="selectedGroupId"
-            :disabled="busy || !loaded || !!error || !!pendingDialog"
-            @select="selectGroup"
+      <div v-if="!editing && isList && !orderDraft" class="list-toolbar">
+        <label class="search"
+          ><InterfaceSymbol name="search" /><input
+            v-model="search"
+            :aria-label="t('config.searchPlaceholder')"
+            :placeholder="t('config.searchPlaceholder')"
+            type="search"
           />
-          <div class="view-switch" role="group" :aria-label="t('config.timeline.view')">
-            <button
-              v-for="option in ['list', 'timeline'] as const"
-              :key="option"
-              class="view-switch__option"
-              type="button"
-              :aria-pressed="view === option"
-              @click="switchView(option)"
-            >
-              {{ t(`config.timeline.${option}`) }}
-            </button>
-          </div>
+        </label>
+        <GroupManager
+          :key="nav"
+          :groups="entryGroups"
+          :selected-id="selectedGroupId"
+          :disabled="busy || !loaded || !!error || !!pendingDialog"
+          @select="selectGroup"
+        />
+        <div class="view-switch" role="group" :aria-label="t('config.timeline.view')">
+          <button
+            v-for="option in ['list', 'timeline'] as const"
+            :key="option"
+            class="view-switch__option"
+            type="button"
+            :aria-pressed="view === option"
+            @click="switchView(option)"
+          >
+            {{ t(`config.timeline.${option}`) }}
+          </button>
         </div>
-        <template v-if="orderDraft">
-          <p class="order-hint">{{ t('config.orderHint') }}</p>
-          <ol class="order-list">
-            <li
-              v-for="(entry, index) in orderDraft"
-              :key="entry.id"
-              :draggable="!busy"
-              @dragstart="dragId = entry.id"
-              @dragover.prevent
-              @drop.prevent="dropOn(entry.id)"
-              @dragend="dragId = null"
-            >
-              <span
-                >{{ entry.name }}<small v-if="entry.pinned"> · {{ t('config.pinnedTag') }}</small
-                ><small v-if="nearIsleEntryId === entry.id">
-                  · {{ t('config.nearIsleTag') }}</small
-                ></span
-              ><button
-                class="btn"
-                type="button"
-                :aria-label="t('config.moveUp', { name: entry.name })"
-                :disabled="busy || index === 0 || orderDraft[index - 1]?.pinned !== entry.pinned"
-                @click="moveOrder(entry.id, -1)"
-              >
-                ↑</button
-              ><button
-                class="btn"
-                type="button"
-                :aria-label="t('config.moveDown', { name: entry.name })"
-                :disabled="
-                  busy ||
-                  index === orderDraft.length - 1 ||
-                  orderDraft[index + 1]?.pinned !== entry.pinned
-                "
-                @click="moveOrder(entry.id, 1)"
-              >
-                ↓
-              </button>
-            </li>
-          </ol>
-          <div class="order-actions">
-            <button class="btn" type="button" :disabled="busy" @click="orderDraft = null">
-              {{ t('config.cancel') }}</button
-            ><button
-              class="btn btn--primary"
-              type="button"
-              :disabled="busy || !!error"
-              @click="finishOrder"
-            >
-              {{ t('config.saveOrder') }}
-            </button>
-          </div>
-        </template>
-        <template v-else>
-          <FeaturedEntry
-            v-if="featured"
-            :entry="featured"
-            :now="now"
-            :expanded="expanded === featured.id"
-            :disabled="busy || !!error"
-            @expand="toggleExpanded(featured.id)"
-            @completing="focusAfterCompletion(featured.id, $event)"
-            @edit="beginEdit"
-          />
-          <p v-if="!loaded && !error" class="empty" role="status">{{ t('common.loading') }}</p>
-          <div v-else-if="loaded && !filtered.length && !error" class="empty">
-            <InterfaceSymbol name="now" />
-            <p>{{ emptyText }}</p>
-            <button v-if="search.trim()" class="btn" type="button" @click="search = ''">
-              {{ t('config.clearSearch') }}</button
-            ><button
-              v-else-if="selectedGroupId"
-              class="btn"
-              type="button"
-              @click="selectGroup(null)"
-            >
-              {{ t('config.clearGroupFilter') }}</button
-            ><button
-              v-else-if="nav !== 'archive'"
-              class="btn"
-              type="button"
-              :disabled="!!error"
-              @click="beginEdit()"
-            >
-              {{ t('panel.createFirst') }}
-            </button>
-          </div>
-          <TimelineView v-if="view === 'timeline'" :entries="filtered" :now="now">
-            <template #default="{ entry }">
-              <EntryRow
+      </div>
+      <div ref="mainContent" class="content-scroll">
+        <component
+          :is="EntryEditor"
+          v-if="editing && EntryEditor"
+          ref="editor"
+          :key="editing.id"
+          v-model="editing"
+          v-model:near-isle="editingNearIsle"
+          :is-new="isNew"
+          :now="now"
+          :groups="entryGroups"
+          :busy="busy"
+          :blocked="!!error || !loaded"
+          :error="actionError"
+          :near-isle-replacement="nearIsleReplacement"
+          @save="save"
+          @cancel="cancelEdit"
+        />
+        <p v-else-if="editing" class="empty" role="status">{{ t('common.loading') }}</p>
+        <template v-else-if="isList">
+          <template v-if="orderDraft">
+            <p class="order-hint">{{ t('config.orderHint') }}</p>
+            <ol class="order-list">
+              <li
+                v-for="(entry, index) in orderDraft"
                 :key="entry.id"
-                :entry="entry"
-                :now="now"
-                :expanded="expanded === entry.id"
-                :near-isle="nearIsleEntryId === entry.id"
-                :group-name="groupNameFor(entry)"
+                :draggable="!busy"
+                @dragstart="dragId = entry.id"
+                @dragover.prevent
+                @drop.prevent="dropOn(entry.id)"
+                @dragend="dragId = null"
+              >
+                <span
+                  >{{ entry.name }}<small v-if="entry.pinned"> · {{ t('config.pinnedTag') }}</small
+                  ><small v-if="nearIsleEntryId === entry.id">
+                    · {{ t('config.nearIsleTag') }}</small
+                  ></span
+                ><button
+                  class="btn"
+                  type="button"
+                  :aria-label="t('config.moveUp', { name: entry.name })"
+                  :disabled="busy || index === 0 || orderDraft[index - 1]?.pinned !== entry.pinned"
+                  @click="moveOrder(entry.id, -1)"
+                >
+                  ↑</button
+                ><button
+                  class="btn"
+                  type="button"
+                  :aria-label="t('config.moveDown', { name: entry.name })"
+                  :disabled="
+                    busy ||
+                    index === orderDraft.length - 1 ||
+                    orderDraft[index + 1]?.pinned !== entry.pinned
+                  "
+                  @click="moveOrder(entry.id, 1)"
+                >
+                  ↓
+                </button>
+              </li>
+            </ol>
+            <div class="order-actions">
+              <button class="btn" type="button" :disabled="busy" @click="orderDraft = null">
+                {{ t('config.cancel') }}</button
+              ><button
+                class="btn btn--primary"
+                type="button"
                 :disabled="busy || !!error"
-                @expand="toggleExpanded(entry.id)"
-                @completing="focusAfterCompletion(entry.id, $event)"
-                @edit="beginEdit(entry)"
-                @pin="togglePin(entry)"
-                @near-isle="toggleNearIsle(entry)"
-                @archive="setArchived(entry, true)"
-                @restore="setArchived(entry, false)"
-                @duplicate="
-                  run(() => duplicate(entry.id, t('config.copySuffix')), t('config.copied'))
-                "
-                @remove="askRemove(entry)"
-              />
-            </template>
-          </TimelineView>
+                @click="finishOrder"
+              >
+                {{ t('config.saveOrder') }}
+              </button>
+            </div>
+          </template>
           <template v-else>
-            <section v-for="group in groups" :key="group.key" class="entry-group">
-              <h2 v-if="group.key !== 'all'">{{ t(`config.groups.${group.key}`) }}</h2>
-              <ul>
+            <FeaturedEntry
+              v-if="featured"
+              :entry="featured"
+              :now="now"
+              :expanded="expanded === featured.id"
+              :disabled="busy || !!error"
+              @expand="toggleExpanded(featured.id)"
+              @completing="focusAfterCompletion(featured.id, $event)"
+              @edit="beginEdit"
+            />
+            <p v-if="!loaded && !error" class="empty" role="status">{{ t('common.loading') }}</p>
+            <div v-else-if="loaded && !filtered.length && !error" class="empty">
+              <InterfaceSymbol name="now" />
+              <p>{{ emptyText }}</p>
+              <button v-if="search.trim()" class="btn" type="button" @click="search = ''">
+                {{ t('config.clearSearch') }}</button
+              ><button
+                v-else-if="selectedGroupId"
+                class="btn"
+                type="button"
+                @click="selectGroup(null)"
+              >
+                {{ t('config.clearGroupFilter') }}</button
+              ><button
+                v-else-if="nav !== 'archive'"
+                class="btn"
+                type="button"
+                :disabled="!!error"
+                @click="beginEdit()"
+              >
+                {{ t('panel.createFirst') }}
+              </button>
+            </div>
+            <TimelineView v-if="view === 'timeline'" :entries="filtered" :now="now">
+              <template #default="{ entry }">
                 <EntryRow
-                  v-for="entry in group.items"
                   :key="entry.id"
                   :entry="entry"
                   :now="now"
@@ -1046,71 +1017,103 @@ onBeforeUnmount(() => {
                   "
                   @remove="askRemove(entry)"
                 />
-              </ul>
-            </section>
+              </template>
+            </TimelineView>
+            <template v-else>
+              <section v-for="group in groups" :key="group.key" class="entry-group">
+                <h2 v-if="group.key !== 'all'">{{ t(`config.groups.${group.key}`) }}</h2>
+                <ul>
+                  <EntryRow
+                    v-for="entry in group.items"
+                    :key="entry.id"
+                    :entry="entry"
+                    :now="now"
+                    :expanded="expanded === entry.id"
+                    :near-isle="nearIsleEntryId === entry.id"
+                    :group-name="groupNameFor(entry)"
+                    :disabled="busy || !!error"
+                    @expand="toggleExpanded(entry.id)"
+                    @completing="focusAfterCompletion(entry.id, $event)"
+                    @edit="beginEdit(entry)"
+                    @pin="togglePin(entry)"
+                    @near-isle="toggleNearIsle(entry)"
+                    @archive="setArchived(entry, true)"
+                    @restore="setArchived(entry, false)"
+                    @duplicate="
+                      run(() => duplicate(entry.id, t('config.copySuffix')), t('config.copied'))
+                    "
+                    @remove="askRemove(entry)"
+                  />
+                </ul>
+              </section>
+            </template>
           </template>
-        </template>
-        <footer v-if="loaded" class="list-count">
-          <span>{{ filtered.length }} {{ t('config.entriesUnit') }}</span>
-          <span v-if="!orderDraft && canOrder" class="list-count__actions">
-            <button
-              class="btn btn--quiet list-count__btn"
-              type="button"
-              :disabled="busy || !!error"
-              @click="startOrder"
-            >
-              {{ t('config.reorder') }}
-            </button>
-            <button
-              v-if="manual"
-              class="btn btn--quiet list-count__btn"
-              type="button"
-              :disabled="busy || !!error"
-              @click="resetOrder"
-            >
-              {{ t('config.autoOrder') }}
-            </button>
-          </span>
-        </footer>
-      </template>
-      <template v-else-if="nav === 'completed'">
-        <p v-if="!historyError && !completedHistory && !reminderError" class="empty" role="status">
-          {{ t('common.loading') }}
-        </p>
-        <p v-else-if="completedHistory && !completed.length" class="empty">
-          {{ t('reminder.completedEmpty') }}
-        </p>
-        <ul v-else class="order-list completed-list">
-          <li v-for="{ entry, occurrence } in completed" :key="occurrence.id">
-            <EntryTypeSymbol :type="entry.entryType" />
-            <span>
-              {{ entry.name }}
-              <small
-                ><time :datetime="occurrence.plannedAt">{{
-                  occurrenceDate(occurrence)
-                }}</time></small
+          <footer v-if="loaded" class="list-count">
+            <span>{{ filtered.length }} {{ t('config.entriesUnit') }}</span>
+            <span v-if="!orderDraft && canOrder" class="list-count__actions">
+              <button
+                class="btn btn--quiet list-count__btn"
+                type="button"
+                :disabled="busy || !!error"
+                @click="startOrder"
               >
+                {{ t('config.reorder') }}
+              </button>
+              <button
+                v-if="manual"
+                class="btn btn--quiet list-count__btn"
+                type="button"
+                :disabled="busy || !!error"
+                @click="resetOrder"
+              >
+                {{ t('config.autoOrder') }}
+              </button>
             </span>
-            <button
-              class="btn"
-              type="button"
-              :disabled="reminderBusy || busy || !!error"
-              :aria-label="t('reminder.revokeNamed', { name: entry.name })"
-              @click="revokeOccurrence(entry, occurrence)"
-            >
-              {{ t('config.undo') }}
-            </button>
-          </li>
-        </ul>
-      </template>
-      <template v-else>
-        <SettingsSection
-          v-if="nav === 'settings'"
-          :focus-updates="updatesFocus"
-          @focused-updates="updatesFocus = 0"
-        />
-        <AboutSection v-else @open-updates="openUpdates" />
-      </template>
+          </footer>
+        </template>
+        <template v-else-if="nav === 'completed'">
+          <p
+            v-if="!historyError && !completedHistory && !reminderError"
+            class="empty"
+            role="status"
+          >
+            {{ t('common.loading') }}
+          </p>
+          <p v-else-if="completedHistory && !completed.length" class="empty">
+            {{ t('reminder.completedEmpty') }}
+          </p>
+          <ul v-else class="order-list completed-list">
+            <li v-for="{ entry, occurrence } in completed" :key="occurrence.id">
+              <EntryTypeSymbol :type="entry.entryType" />
+              <span>
+                {{ entry.name }}
+                <small
+                  ><time :datetime="occurrence.plannedAt">{{
+                    occurrenceDate(occurrence)
+                  }}</time></small
+                >
+              </span>
+              <button
+                class="btn"
+                type="button"
+                :disabled="reminderBusy || busy || !!error"
+                :aria-label="t('reminder.revokeNamed', { name: entry.name })"
+                @click="revokeOccurrence(entry, occurrence)"
+              >
+                {{ t('config.undo') }}
+              </button>
+            </li>
+          </ul>
+        </template>
+        <template v-else>
+          <SettingsSection
+            v-if="nav === 'settings'"
+            :focus-updates="updatesFocus"
+            @focused-updates="updatesFocus = 0"
+          />
+          <AboutSection v-else @open-updates="openUpdates" />
+        </template>
+      </div>
     </main>
     <ConfirmDialog
       v-if="pendingDialog"
@@ -1141,28 +1144,16 @@ onBeforeUnmount(() => {
   isolation: isolate;
   overflow: hidden;
 }
-.workspace--overlay {
-  --toast-top: 36px;
+.notice-area {
+  position: relative;
+  flex: none;
+  --toast-top: 100%;
 }
-.workspace > .toast-stack {
-  max-width: 380px;
-  margin-inline: auto;
+.update-notice {
+  margin: 0 auto 8px;
 }
-@media (max-width: 600px) {
-  .workspace {
-    --toast-top: 112px;
-  }
-  .workspace--overlay {
-    --toast-top: 128px;
-  }
-  .workspace > .toast-stack {
-    inset-inline-start: 124px;
-  }
-}
-@media (max-width: 480px) {
-  .workspace > .toast-stack {
-    inset-inline-start: 104px;
-  }
+.notice-area > .toast-stack {
+  inset-inline: 0;
 }
 .sidebar {
   position: relative;
@@ -1241,8 +1232,20 @@ nav {
   position: relative;
   padding: 30px 34px 18px;
   padding-inline: max(34px, (100% - var(--ts-content-width)) / 2);
-  min-height: 100%;
-  overflow-y: auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.page-header,
+.list-toolbar {
+  flex: none;
+}
+.content-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  margin-inline: -10px;
+  padding-inline: 10px;
   min-width: 0;
 }
 .page-header {
@@ -1450,6 +1453,10 @@ nav {
   }
   .brand strong {
     font-size: 14px;
+  }
+  .page-header,
+  .list-toolbar {
+    margin-bottom: 12px;
   }
   .page-header {
     flex-wrap: wrap;

@@ -22,12 +22,18 @@ export function isUpdateIgnored(
   return !!update && !!ignoredVersion && update.version === ignoredVersion;
 }
 
-/** 启动静默检查只在这个版本未被忽略时弹出提示 */
+/** 自动检查尊重永久忽略和当前会话内的手动关闭 */
 export function shouldAnnounceUpdate(
   result: UpdateCheckResult | null | undefined,
   ignoredVersion: string | null | undefined,
+  dismissedVersion?: string,
 ): boolean {
-  return !!result?.update && !isUpdateIgnored(result.update, ignoredVersion);
+  return (
+    !!result?.update &&
+    !isUpdateIgnored(result.update, ignoredVersion) &&
+    result.update.version !== result.dismissedVersion &&
+    result.update.version !== dismissedVersion
+  );
 }
 
 /** 总大小未知时返回 null，界面据此显示不确定进度条 */

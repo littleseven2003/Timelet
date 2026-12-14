@@ -32,6 +32,10 @@ const renderer = createRenderer({
 
 function mount(t, props = {}) {
   t.mock.timers.enable({ apis: ['setTimeout'] });
+  return mountToast(t, props);
+}
+
+function mountToast(t, props = {}) {
   const state = reactive({ key: 0, message: '已保存', ...props });
   const dismiss = t.mock.fn();
   const app = renderer.createApp({
@@ -82,4 +86,16 @@ test('错误、交互及后续加入撤销按钮的提示保持显示，卸载�
   unmount();
   t.mock.timers.tick(5000);
   assert.equal(count(), 0);
+});
+
+test('查看更新按钮使版本提示常驻，已保存独立计时关闭', (t) => {
+  const notice = mount(t, { message: '发现新版本 v1.2.3', action: true });
+  const saved = mountToast(t);
+  t.mock.timers.tick(1800);
+  assert.equal(saved.count(), 1);
+  assert.equal(notice.count(), 0);
+  saved.unmount();
+  t.mock.timers.tick(60000);
+  assert.equal(notice.count(), 0);
+  notice.unmount();
 });

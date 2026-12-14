@@ -57,6 +57,7 @@ pub fn run() {
             settings::init(app.handle())?;
             app.manage(backup::ImportPreview::default());
             tray::init(app.handle())?;
+            updater::start_background_checks(app.handle().clone());
             #[cfg(target_os = "macos")]
             {
                 use tauri::Emitter;
@@ -119,6 +120,7 @@ pub fn run() {
             settings::settings_get,
             settings::settings_set,
             updater::updater_check,
+            updater::updater_dismiss,
             updater::updater_download,
             updater::updater_install,
             tray::show_panel_menu,

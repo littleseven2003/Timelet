@@ -51,7 +51,7 @@ export interface UpdaterState {
   installing: Ref<boolean>;
   installed: Ref<boolean>;
   installError: Ref<string>;
-  check: () => Promise<UpdateCheckResult | null>;
+  check: (automatic?: boolean) => Promise<UpdateCheckResult | null>;
   download: () => Promise<void>;
   install: () => Promise<void>;
   loadCurrentVersion: () => Promise<void>;
@@ -64,29 +64,33 @@ async function loadCurrentVersion(): Promise<void> {
   currentVersion.value ??= version;
 }
 
-async function check(): Promise<UpdateCheckResult | null> {
+async function check(automatic = false): Promise<UpdateCheckResult | null> {
   if (checking.value || downloading.value || installing.value) return null;
   const token = ++checkGeneration;
   checking.value = true;
-  checkError.value = '';
+  if (!automatic) checkError.value = '';
   try {
-    const next = await checkForUpdates();
+    const next = await checkForUpdates(automatic);
     if (token !== checkGeneration) return null;
+    checkError.value = '';
+    const changed = update.value?.version !== next.update?.version;
     result.value = next;
     currentVersion.value = next.currentVersion;
     mirror.value = next.mirror;
     update.value = next.update;
     hasChecked.value = true;
-    downloadError.value = '';
-    installError.value = '';
-    installed.value = false;
+    if (!automatic || changed) {
+      downloadError.value = '';
+      installError.value = '';
+      installed.value = false;
+    }
     if (stagedVersion.value && next.update?.version !== stagedVersion.value) {
       stagedVersion.value = null;
       progress.value = null;
     }
     return next;
   } catch (cause) {
-    if (token === checkGeneration) checkError.value = String(cause);
+    if (!automatic && token === checkGeneration) checkError.value = String(cause);
     return null;
   } finally {
     if (token === checkGeneration) checking.value = false;
