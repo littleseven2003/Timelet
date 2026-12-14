@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import { ref, computed, onMounted, onUnmounted } from 'vue';
+import TidalOcean from './TidalOcean.vue';
+import panel from '../docs/images/panel.png';
 import logo from '../src/assets/app-icon.png';
 import lightShot from '../docs/images/main-light.png';
 import darkShot from '../docs/images/main-dark.png';
@@ -35,7 +37,7 @@ onMounted(() => {
     }
   });
   for (const element of document.querySelectorAll(
-    '.items article, #guide li, #faq details, .lagoon',
+    '#features, .duet, #guide li, #faq details, .center',
   )) {
     element.classList.add('reveal');
     observer.observe(element);
@@ -53,7 +55,15 @@ function toggle() {
   manual = true;
   dark.value = !dark.value;
 }
-const links = { download: '下载安装', features: '核心功能', guide: '使用指南', faq: '常见问题' };
+const links = {
+  features: '使用场景',
+  windows: '双窗口',
+  download: '下载',
+  guide: '使用指南',
+  faq: '常见问题',
+};
+const expanded = ref(false);
+const started = Date.now();
 const versions = ref({ ...fallback });
 const channel = ref<Channel>('stable');
 const line = ref(0);
@@ -80,23 +90,6 @@ const heroUrl = computed(() =>
     : '#download',
 );
 
-const features = [
-  [
-    '倒数日、正数日和提醒',
-    '离出发还有 12 天，航海日记写了 38 天，今天下午五点半还书。三件事放在一起看。',
-  ],
-  ['把最想看的那天设为「近屿」', '点菜单栏或系统托盘里的时屿，快捷面板最上面就是它。'],
-  [
-    '忙的时候，晚一点再提醒',
-    '到点弹出系统通知。在时屿里选 5、10 或 30 分钟后再提醒，开会时也能暂停全部提醒。',
-  ],
-  [
-    '生日每年记一次就够了',
-    '只选日期，设为每年重复。生日当天显示「就是今天」，隔天自动开始下一轮倒数。',
-  ],
-  ['记录留在自己的电脑里', '不用注册。换机前把条目和设置一起导出，到新电脑上再导入。'],
-  ['在应用内更新', '测试版支持自动检查更新。下载慢时，可以换一条加速线路。'],
-];
 const answers = [
   [
     '怎么记下第一件事？',
@@ -112,7 +105,7 @@ const answers = [
   ],
   [
     '为什么没收到通知？',
-    '先看时屿是否正在运行、提醒是否暂停。打开条目确认「系统通知」已开启，再到「设置 → 提醒与通知」请求通知权限。曾经拒绝过的话，请在系统通知设置中允许 Timelet，并检查专注模式。',
+    '系统通知目前仅支持 macOS。先看时屿是否正在运行、提醒是否暂停。打开条目确认「系统通知」已开启，再到「设置 → 提醒与通知」请求通知权限。曾经拒绝过的话，请在系统通知设置中允许 Timelet，并检查专注模式。',
   ],
   [
     '怎样选对安装包？',
@@ -144,42 +137,24 @@ const answers = [
     </header>
     <main>
       <section class="hero">
-        <svg class="waves" viewBox="0 0 1440 320" preserveAspectRatio="none" aria-hidden="true">
-          <path
-            v-for="n in 25"
-            :key="n"
-            :style="{ animationDelay: -n * 0.42 + 's' }"
-            :d="
-              'M-50 ' +
-              (45 + n * 8) +
-              ' C340 ' +
-              (340 + n * 2) +
-              ' 580 ' +
-              (20 + n * 11) +
-              ' 915 ' +
-              (132 + n * 5) +
-              ' S1370 ' +
-              (210 - n * 7) +
-              ' 1500 ' +
-              (72 + n * 6)
-            "
-          />
-        </svg>
+        <TidalOcean />
         <div class="wrap intro">
           <div class="pitch">
-            <a class="badge" href="#features">实时体验 Timelet ↓</a>
-            <h1>重要的日子，<br />抬眼就能看见。</h1>
-            <p>时屿住在电脑的菜单栏里，帮你倒数期待的日子，记下坚持的天数，到点提醒你。</p>
+            <a class="badge" href="#features"><i /> 菜单栏里的时间助手 ↘</a>
+            <h1>重要的日子，<br />抬眼就看见。</h1>
+            <p>出发还有几天，日记写了多久，今天几点还书。<br />点开时屿，一眼就知道。</p>
             <a class="cta" :href="heroUrl"
               ><svg viewBox="0 0 24 24" aria-hidden="true">
                 <path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4" /></svg
-              >{{ recommended ? '下载 ' + recommended.name : '下载 Timelet' }}</a
+              >{{
+                recommended ? '下载 ' + (index < 2 ? 'macOS 版' : 'Windows 版') : '下载 Timelet'
+              }}</a
             >
             <a class="more" :href="recommended ? '#download' : '#guide'"
-              >{{ recommended ? '所有平台' : '安装指南' }} ↓</a
+              >{{ recommended ? '其他平台' : '安装指南' }} ↓</a
             >
             <small v-if="recommended"
-              >v{{ versions[primary] }} ·
+              >{{ recommended.name }} · v{{ versions[primary] }} ·
               {{ primary === 'stable' ? '正式版' : '测试版 · 预览构建' }} · 免费开源</small
             >
             <small v-else>适用于 Mac 和 Windows 电脑 · 免费开源</small>
@@ -189,6 +164,7 @@ const answers = [
             @pointermove="tilt"
             @pointerleave="($event.currentTarget as HTMLElement).removeAttribute('style')"
           >
+            <div class="orbit" aria-hidden="true"></div>
             <div class="shot">
               <img
                 :src="lightShot"
@@ -198,28 +174,44 @@ const answers = [
               />
               <img :src="darkShot" alt="" width="1080" height="760" />
             </div>
+            <LiveShowcase compact :started="started" />
           </div>
         </div>
       </section>
 
       <section id="features" class="wrap block">
-        <h2>从菜单栏，看见每一天</h2>
-        <div class="showcase">
-          <LiveShowcase />
-          <div class="items">
-            <article v-for="[title, copy] in features" :key="title">
-              <h3>{{ title }}</h3>
-              <p>{{ copy }}</p>
-            </article>
+        <LiveShowcase :started="started" />
+      </section>
+      <section id="windows" class="wrap block">
+        <h2>随手看一眼，展开看全貌。</h2>
+        <div class="tabs" :class="{ second: expanded }">
+          <button :aria-pressed="!expanded" @click="expanded = false">快捷面板</button>
+          <button :aria-pressed="expanded" @click="expanded = true">主窗口</button>
+        </div>
+        <p role="status">
+          {{
+            expanded
+              ? '分组浏览，搜索和编辑每一个日子。'
+              : '点击菜单栏或系统托盘图标，看看最近的安排，也能随手加一条。'
+          }}
+        </p>
+        <div class="duet" :class="{ expanded }">
+          <div class="pair">
+            <button class="full" aria-label="查看主窗口" @click="expanded = true">
+              <img :src="dark ? darkShot : lightShot" loading="lazy" alt="主窗口的分组与搜索" />
+            </button>
+            <button class="mini" aria-label="查看快捷面板" @click="expanded = false">
+              <img :src="panel" loading="lazy" alt="快捷面板中的近屿和近期提醒" />
+            </button>
           </div>
         </div>
       </section>
 
       <section id="download" class="tint">
-        <div class="wrap block">
-          <h2>下载安装</h2>
+        <div class="wrap block center">
+          <h2>把时屿带到桌面</h2>
           <div class="controls">
-            <div class="tabs">
+            <div class="tabs" :class="{ second: channel === 'beta' }">
               <button
                 v-for="(title, key) in { stable: '正式版 Stable', beta: '测试版 Beta' }"
                 :key="key"
@@ -247,10 +239,16 @@ const answers = [
             }}
           </p>
           <div :key="channel + line" class="packages">
-            <div v-for="(platform, i) in platforms" :key="platform.file">
+            <div
+              v-for="(platform, i) in platforms"
+              :key="platform.file"
+              class="spot"
+              :class="{ suggested: index === i }"
+              @pointermove="tilt"
+            >
               <strong>{{ platform.name }}</strong>
               <small
-                >{{ i === 0 ? '机型已实机验收' : '预览构建'
+                >{{ i === 0 ? '已实机验证' : '预览构建'
                 }}{{ i === index ? ' · 为你推荐' : '' }}</small
               >
               <a
@@ -289,7 +287,7 @@ const answers = [
             <p>打开 Timelet，在菜单栏或系统托盘点时屿图标，再点「＋」，填好名称、日期并保存。</p>
           </li>
         </ol>
-        <details open>
+        <details>
           <summary>Mac 提示「无法验证开发者」怎么办？</summary>
           <p>
             当前安装包未经 Apple
