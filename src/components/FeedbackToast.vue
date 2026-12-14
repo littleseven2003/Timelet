@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, watch } from 'vue';
+import { onBeforeUpdate, ref, useSlots, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 
 const props = defineProps<{
@@ -12,9 +12,28 @@ const emit = defineEmits<{ dismiss: []; activate: [] }>();
 const { t } = useI18n();
 const dismissed = ref(false);
 
-watch(
+const slots = useSlots();
+const hasAction = ref(!!slots.default);
+// 撤销按钮可能在操作成功后的下一次渲染才出现。
+onBeforeUpdate(() => {
+  hasAction.value = !!slots.default;
+});
+
+const content = [
   () => props.message,
-  () => (dismissed.value = false),
+  () => props.title,
+  () => props.error,
+  () => props.interactive,
+];
+watch(content, () => (dismissed.value = false));
+watch(
+  [...content, hasAction, dismissed],
+  (_, __, onCleanup) => {
+    if (dismissed.value || props.error || props.interactive || hasAction.value) return;
+    const timer = setTimeout(dismiss, 1800);
+    onCleanup(() => clearTimeout(timer));
+  },
+  { immediate: true },
 );
 
 function dismiss() {
