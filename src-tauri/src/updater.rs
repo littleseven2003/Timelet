@@ -358,6 +358,14 @@ fn ensure_config_window(window: &WebviewWindow) -> Result<(), String> {
 }
 
 const CHECK_INTERVAL: Duration = Duration::from_secs(4 * 3600);
+const WINDOW_NO_UPDATE_INTERVAL: Duration = Duration::from_secs(600);
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum CheckTrigger {
+    Manual,
+    Window,
+    Background,
+}
 
 struct RecentCheck {
     preferences: UpdatePreferences,
@@ -366,11 +374,14 @@ struct RecentCheck {
 }
 
 impl RecentCheck {
-    fn reusable(&self, preferences: &UpdatePreferences) -> bool {
-        let ttl = if self.result.is_ok() {
-            CHECK_INTERVAL
-        } else {
-            Duration::from_secs(120)
+    fn reusable(&self, preferences: &UpdatePreferences, trigger: CheckTrigger) -> bool {
+        let ttl = match (&self.result, trigger) {
+            (_, CheckTrigger::Manual) => return false,
+            (Err(_), _) => Duration::from_secs(120),
+            (Ok(response), CheckTrigger::Window) if response.update.is_none() => {
+                WINDOW_NO_UPDATE_INTERVAL
+            }
+            (Ok(_), _) => CHECK_INTERVAL,
         };
         self.preferences == *preferences && self.finished.elapsed() < ttl
     }
@@ -381,7 +392,7 @@ pub fn start_background_checks(app: AppHandle) {
         tokio::time::sleep(Duration::from_secs(45)).await;
         loop {
             // 仅发送缓存变更信号，窗口按当前设置读取，避免跨通道展示旧结果。
-            if let Ok((_, true)) = run_check(&app, true).await {
+            if let Ok((_, true)) = run_check(&app, CheckTrigger::Background).await {
                 let _ = app.emit("timelet://updates-checked", ());
             }
             tokio::time::sleep(CHECK_INTERVAL).await;
@@ -396,7 +407,12 @@ pub async fn updater_check(
     automatic: Option<bool>,
 ) -> Result<CheckResponse, String> {
     ensure_config_window(&window)?;
-    let (mut response, _) = run_check(&app, automatic.unwrap_or(false)).await?;
+    let trigger = if automatic.unwrap_or(false) {
+        CheckTrigger::Window
+    } else {
+        CheckTrigger::Manual
+    };
+    let (mut response, _) = run_check(&app, trigger).await?;
     response.dismissed_version = app
         .state::<UpdaterState>()
         .inner
@@ -424,18 +440,25 @@ pub fn updater_dismiss(
 }
 
 // 自动检查复用最近结果，设置页手动检查始终允许重试。
-async fn run_check(app: &AppHandle, automatic: bool) -> Result<(CheckResponse, bool), String> {
+async fn run_check(
+    app: &AppHandle,
+    trigger: CheckTrigger,
+) -> Result<(CheckResponse, bool), String> {
     let (preferences, enabled) = read_preferences(app).await?;
-    if automatic && !enabled {
+    let state = app.state::<UpdaterState>();
+    if trigger != CheckTrigger::Manual && !enabled {
         return Err(crate::locale::tr("自动检查已关闭", "Automatic checks are off.").into());
     }
-    let state = app.state::<UpdaterState>();
-    if automatic {
+    {
         let inner = state
             .inner
             .lock()
             .map_err(|_| crate::locale::tr("更新状态不可用", "The updater is unavailable."))?;
-        if let Some(recent) = inner.recent.as_ref().filter(|r| r.reusable(&preferences)) {
+        if let Some(recent) = inner
+            .recent
+            .as_ref()
+            .filter(|r| r.reusable(&preferences, trigger))
+        {
             return recent.result.clone().map(|response| (response, false));
         }
     }
@@ -1535,6 +1558,26 @@ mod tests {
     }
 
     #[test]
+    fn window_rechecks_no_update_after_ten_minutes_while_background_waits_four_hours() {
+        let mut recent = RecentCheck {
+            preferences: UpdatePreferences {
+                channel_stable: false,
+                mirror_mode: "auto".into(),
+            },
+            finished: Instant::now() - Duration::from_secs(590),
+            result: Ok(no_update("0.2.1".into(), None).response),
+        };
+        let preferences = &recent.preferences;
+        assert!(recent.reusable(preferences, CheckTrigger::Window));
+        assert!(!recent.reusable(preferences, CheckTrigger::Manual));
+        recent.finished -= Duration::from_secs(10);
+        assert!(!recent.reusable(preferences, CheckTrigger::Window));
+        assert!(recent.reusable(preferences, CheckTrigger::Background));
+        recent.finished = Instant::now() - CHECK_INTERVAL;
+        assert!(!recent.reusable(preferences, CheckTrigger::Background));
+    }
+
+    #[test]
     fn automatic_cache_is_scoped_and_failures_expire_early() {
         let mut preferences = UpdatePreferences {
             channel_stable: true,
@@ -1545,18 +1588,28 @@ mod tests {
             finished: Instant::now(),
             result: Err("offline".into()),
         };
-        assert!(recent.reusable(&preferences));
-        recent.finished -= Duration::from_secs(121);
-        assert!(!recent.reusable(&preferences));
-        recent.result = Ok(no_update("1.0.0".into(), None).response);
-        assert!(recent.reusable(&preferences));
+        assert!(recent.reusable(&preferences, CheckTrigger::Window));
+        recent.finished -= Duration::from_secs(120);
+        assert!(!recent.reusable(&preferences, CheckTrigger::Window));
+        assert!(!recent.reusable(&preferences, CheckTrigger::Background));
+        let mut response = no_update("1.0.0".into(), None).response;
+        response.update = Some(UpdateInfo {
+            version: "1.1.0".into(),
+            notes: None,
+            pub_date: None,
+            prerelease: false,
+        });
+        recent.result = Ok(response);
+        recent.finished = Instant::now() - Duration::from_secs(3 * 3600);
+        assert!(recent.reusable(&preferences, CheckTrigger::Window));
+        assert!(recent.reusable(&preferences, CheckTrigger::Background));
         preferences.channel_stable = false;
-        assert!(!recent.reusable(&preferences));
+        assert!(!recent.reusable(&preferences, CheckTrigger::Window));
         preferences.channel_stable = true;
         preferences.mirror_mode = "github".into();
-        assert!(!recent.reusable(&preferences));
-        recent.finished -= CHECK_INTERVAL;
-        assert!(!recent.reusable(&recent.preferences));
+        assert!(!recent.reusable(&preferences, CheckTrigger::Window));
+        recent.finished = Instant::now() - CHECK_INTERVAL;
+        assert!(!recent.reusable(&recent.preferences, CheckTrigger::Window));
     }
 
     #[test]
