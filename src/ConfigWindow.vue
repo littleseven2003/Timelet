@@ -406,6 +406,7 @@ function openUpdates() {
 
 let pendingCheck = false;
 function checkAutomatically() {
+  if (document.hidden) return;
   pendingCheck = settingsBusy.value;
   if (pendingCheck || !settingsLoaded.value || !settings.value.autoCheckUpdates) return;
   void updater.check(true);
@@ -660,6 +661,7 @@ async function consumePending() {
 onMounted(async () => {
   void updater.loadCurrentVersion();
   window.addEventListener('focus', checkAutomatically);
+  document.addEventListener('visibilitychange', checkAutomatically);
   const subscription = subscribeNativeEvent('timelet://updates-checked', checkAutomatically);
   stopUpdates = subscription.stop;
   // 监听不可用时仍在窗口获焦时读取后台缓存。
@@ -698,6 +700,7 @@ onBeforeUnmount(() => {
   disposed = true;
   stopUpdates?.();
   window.removeEventListener('focus', checkAutomatically);
+  document.removeEventListener('visibilitychange', checkAutomatically);
   stopAction?.();
   stopClose?.();
   window.removeEventListener('keydown', keydown);
