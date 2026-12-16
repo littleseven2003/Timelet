@@ -413,10 +413,10 @@ impl WindowBounds {
         // 旧状态只有尺寸，恰好等于旧默认值时才跟随屏幕升级。
         let manual = saved.filter(|b| !b.automatic.unwrap_or((b.width, b.height) == CONFIG));
         let width = manual
-            .map_or((CONFIG.0 * zoom).floor(), |b| b.width)
+            .map_or((CONFIG.0 * zoom).round(), |b| b.width)
             .clamp(375., available_w);
         let height = manual
-            .map_or((CONFIG.1 * zoom).floor(), |b| b.height)
+            .map_or((CONFIG.1 * zoom).round(), |b| b.height)
             .clamp(520., available_h);
         let dx = (self.width - width - frame_w).max(0.);
         let dy = (self.height - height - frame_h).max(0.);
@@ -510,7 +510,7 @@ mod tests {
     fn automatic_and_manual_bounds_round_trip_across_displays() {
         let mut area = WindowBounds {
             scale: 1.,
-            zoom: 1.6,
+            zoom: display_zoom(tauri::PhysicalSize::new(3840, 2160), 1.),
             automatic: None,
             monitor: None,
             x: -3840.,
@@ -522,12 +522,13 @@ mod tests {
             serde_json::from_str(r#"{"x":0,"y":0,"width":780,"height":560}"#).unwrap();
         for _ in 0..5 {
             let next = area.fit(Some(&state));
-            assert_eq!((next.width, next.height), (1248., 896.));
+            assert_eq!((next.width, next.height), (936., 672.));
             assert_eq!((next.x, next.y), (area.fit(None).x, area.fit(None).y));
             state = serde_json::from_str(&serde_json::to_string(&next).unwrap()).unwrap();
         }
-        area.zoom = 1.2;
-        assert_eq!(area.fit(Some(&state)).width, 936.);
+        area.zoom = display_zoom(tauri::PhysicalSize::new(3840, 2160), 1.5);
+        let next = area.fit(Some(&state));
+        assert_eq!((next.width, next.height), (897., 644.));
         state.automatic = Some(false);
         state.width = 375.;
         state.height = 560.;

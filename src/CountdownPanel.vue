@@ -14,7 +14,6 @@ import FeaturedEntry from './components/FeaturedEntry.vue';
 import EntryRow from './components/EntryRow.vue';
 import IslandAtmosphere from './components/IslandAtmosphere.vue';
 import InterfaceSymbol from './components/InterfaceSymbol.vue';
-import ReminderPause from './components/ReminderPause.vue';
 
 const { t, locale } = useI18n();
 const { entries, nearIsleEntryId, loaded, loading, error, busy, reload, upsert, setNearIsle } =
@@ -46,11 +45,6 @@ const selection = computed(() =>
   ),
 );
 const empty = computed(() => !selection.value.featured && selection.value.groups.length === 0);
-const hasReminders = computed(() =>
-  entries.value.some(
-    (entry) => !entry.archived && !timingFor(entry)?.completed && !!entry.notification,
-  ),
-);
 const today = computed(() =>
   new Date(structureNow.value).toLocaleDateString(locale.value, {
     month: 'long',
@@ -103,19 +97,16 @@ function closeReminder(id: string) {
         <strong>{{ t('panel.brand') }}</strong
         ><span>{{ today }}</span>
       </div>
-      <div class="panel-header-actions">
-        <ReminderPause :now="now" :has-reminders="hasReminders" />
-        <button
-          ref="addButton"
-          class="add-button"
-          type="button"
-          :aria-label="t('panel.addEntry')"
-          :disabled="busy || !!error"
-          @click="openCreate"
-        >
-          <InterfaceSymbol name="plus" />
-        </button>
-      </div>
+      <button
+        ref="addButton"
+        class="add-button"
+        type="button"
+        :aria-label="t('panel.addEntry')"
+        :disabled="busy || !!error"
+        @click="openCreate"
+      >
+        <InterfaceSymbol name="plus" />
+      </button>
     </header>
     <div class="toast-stack">
       <FeedbackToast v-if="error" :message="error" :title="t('common.loadError')" error>
@@ -222,12 +213,6 @@ function closeReminder(id: string) {
   align-items: baseline;
   flex-wrap: wrap;
 }
-.panel-header .panel-header-actions {
-  flex-shrink: 0;
-  flex-wrap: nowrap;
-  align-items: center;
-  gap: 6px;
-}
 .panel-header strong {
   font-size: 16px;
   font-weight: 600;
@@ -238,6 +223,7 @@ function closeReminder(id: string) {
   color: var(--ts-text-2);
 }
 .add-button {
+  flex-shrink: 0;
   display: grid;
   place-items: center;
   border: 1px solid var(--ts-line);
