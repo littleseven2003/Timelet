@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onBeforeUpdate, ref, useSlots, watch } from 'vue';
+import { computed, onBeforeUpdate, ref, useSlots, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 
 const props = defineProps<{
@@ -7,6 +7,7 @@ const props = defineProps<{
   error?: boolean;
   title?: string;
   interactive?: boolean;
+  persistent?: boolean;
 }>();
 const emit = defineEmits<{ dismiss: []; activate: [] }>();
 const { t } = useI18n();
@@ -14,6 +15,9 @@ const dismissed = ref(false);
 
 const slots = useSlots();
 const hasAction = ref(!!slots.default);
+const autoDismiss = computed(
+  () => !props.error && !props.interactive && !props.persistent && !hasAction.value,
+);
 // 撤销按钮可能在操作成功后的下一次渲染才出现。
 onBeforeUpdate(() => {
   hasAction.value = !!slots.default;
@@ -24,13 +28,14 @@ const content = [
   () => props.title,
   () => props.error,
   () => props.interactive,
+  () => props.persistent,
 ];
 watch(content, () => (dismissed.value = false));
 watch(
-  [...content, hasAction, dismissed],
+  [...content, autoDismiss, dismissed],
   (_, __, onCleanup) => {
-    if (dismissed.value || props.error || props.interactive || hasAction.value) return;
-    const timer = setTimeout(dismiss, 1800);
+    if (dismissed.value || !autoDismiss.value) return;
+    const timer = setTimeout(dismiss, 1200);
     onCleanup(() => clearTimeout(timer));
   },
   { immediate: true },
@@ -46,7 +51,11 @@ function dismiss() {
   <div
     v-if="!dismissed"
     class="toast"
-    :class="{ 'toast--error': error, 'toast--interactive': interactive }"
+    :class="{
+      'toast--error': error,
+      'toast--interactive': interactive,
+      'toast--brief': autoDismiss,
+    }"
   >
     <button
       v-if="interactive"
@@ -62,7 +71,13 @@ function dismiss() {
       <span>{{ message }}</span>
     </div>
     <slot />
-    <button type="button" class="toast__close" :aria-label="t('common.dismiss')" @click="dismiss">
+    <button
+      v-if="!autoDismiss"
+      type="button"
+      class="toast__close"
+      :aria-label="t('common.dismiss')"
+      @click="dismiss"
+    >
       ×
     </button>
   </div>
@@ -84,6 +99,9 @@ function dismiss() {
   font-size: 12px;
   line-height: 1.45;
   pointer-events: auto;
+}
+.toast--brief {
+  padding: 6px 13px;
 }
 .toast--error {
   color: var(--ts-coral);
