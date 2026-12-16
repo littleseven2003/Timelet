@@ -139,47 +139,63 @@ pub(crate) fn available() -> bool {
 /// 启动时注册动作，不触发通知授权；须由主线程调用一次。
 pub fn init(handler: impl Fn(NotificationResponse) + Send + Sync + 'static) -> Result<(), String> {
     if objc2_foundation::MainThreadMarker::new().is_none() {
-        return Err("通知初始化必须在主线程执行".into());
+        return Err(crate::locale::tr(
+            "通知初始化必须在主线程执行",
+            "Notifications must be initialized on the main thread",
+        )
+        .into());
     }
     DELEGATE.with(|slot| {
         let mut slot = slot.borrow_mut();
         if slot.is_some() {
-            return Err("通知服务已初始化".into());
+            return Err(crate::locale::tr(
+                "通知服务已初始化",
+                "Notifications are already initialized",
+            )
+            .into());
         }
         let this = NotificationDelegate::alloc().set_ivars(Arc::new(handler) as ResponseHandler);
         // NSObject 的 init 不改变本类已初始化的 Rust ivars。
         let delegate: Retained<NotificationDelegate> = unsafe { msg_send![super(this), init] };
         let center = UNUserNotificationCenter::currentNotificationCenter();
-        let complete = UNNotificationAction::actionWithIdentifier_title_options(
-            &NSString::from_str(COMPLETE),
-            ns_string!("完成"),
-            UNNotificationActionOptions::empty(),
-        );
-        let snooze = UNNotificationAction::actionWithIdentifier_title_options(
-            &NSString::from_str(SNOOZE),
-            ns_string!("10分钟后提醒"),
-            UNNotificationActionOptions::empty(),
-        );
-        let category =
-            UNNotificationCategory::categoryWithIdentifier_actions_intentIdentifiers_options(
-                &NSString::from_str(CATEGORY),
-                &NSArray::from_retained_slice(&[complete, snooze]),
-                &NSArray::<NSString>::new(),
-                UNNotificationCategoryOptions::empty(),
-            );
-        let summary_category =
-            UNNotificationCategory::categoryWithIdentifier_actions_intentIdentifiers_options(
-                &NSString::from_str(SUMMARY_CATEGORY),
-                &NSArray::<UNNotificationAction>::new(),
-                &NSArray::<NSString>::new(),
-                UNNotificationCategoryOptions::empty(),
-            );
-        center
-            .setNotificationCategories(&NSSet::from_retained_slice(&[category, summary_category]));
+        register_actions(&center);
         center.setDelegate(Some(ProtocolObject::from_ref(&*delegate)));
         *slot = Some(delegate);
         Ok(())
     })
+}
+
+pub(crate) fn refresh_actions() {
+    if DELEGATE.with(|slot| slot.borrow().is_some()) {
+        register_actions(&UNUserNotificationCenter::currentNotificationCenter());
+    }
+}
+
+fn register_actions(center: &UNUserNotificationCenter) {
+    let complete = UNNotificationAction::actionWithIdentifier_title_options(
+        &NSString::from_str(COMPLETE),
+        &NSString::from_str(crate::locale::tr("完成", "Done")),
+        UNNotificationActionOptions::empty(),
+    );
+    let snooze = UNNotificationAction::actionWithIdentifier_title_options(
+        &NSString::from_str(SNOOZE),
+        &NSString::from_str(crate::locale::tr("10分钟后提醒", "Remind in 10 min")),
+        UNNotificationActionOptions::empty(),
+    );
+    let category = UNNotificationCategory::categoryWithIdentifier_actions_intentIdentifiers_options(
+        &NSString::from_str(CATEGORY),
+        &NSArray::from_retained_slice(&[complete, snooze]),
+        &NSArray::<NSString>::new(),
+        UNNotificationCategoryOptions::empty(),
+    );
+    let summary_category =
+        UNNotificationCategory::categoryWithIdentifier_actions_intentIdentifiers_options(
+            &NSString::from_str(SUMMARY_CATEGORY),
+            &NSArray::<UNNotificationAction>::new(),
+            &NSArray::<NSString>::new(),
+            UNNotificationCategoryOptions::empty(),
+        );
+    center.setNotificationCategories(&NSSet::from_retained_slice(&[category, summary_category]));
 }
 
 pub fn permission(callback: impl Fn(PermissionStatus) + Send + Sync + 'static) {
@@ -250,13 +266,34 @@ pub(crate) fn send_summary(
     count: usize,
     callback: impl Fn(Result<(), String>) + Send + Sync + 'static,
 ) {
-    submit_content(
-        id,
-        "待处理提醒".into(),
-        format!("有 {count} 条提醒待处理，点击查看。"),
-        SUMMARY_CATEGORY,
-        None,
-        callback,
+    let (title, body) = summary_text(crate::locale::current(), count);
+    submit_content(id, title.into(), body, SUMMARY_CATEGORY, None, callback);
+}
+
+fn summary_text(locale: crate::locale::Locale, count: usize) -> (&'static str, String) {
+    use crate::locale::Locale;
+    match locale {
+        Locale::Chinese => ("待处理提醒", format!("有 {count} 条提醒待处理，点击查看。")),
+        Locale::English => (
+            "Pending reminders",
+            format!("You have {count} pending reminders. Click to view."),
+        ),
+    }
+}
+
+#[test]
+fn localized_summary() {
+    use crate::locale::Locale;
+    assert_eq!(
+        summary_text(Locale::Chinese, 12),
+        ("待处理提醒", "有 12 条提醒待处理，点击查看。".into())
+    );
+    assert_eq!(
+        summary_text(Locale::English, 12),
+        (
+            "Pending reminders",
+            "You have 12 pending reminders. Click to view.".into()
+        )
     );
 }
 
@@ -274,7 +311,11 @@ fn submit_content(
             permission.authorization.as_str(),
             "authorized" | "provisional"
         ) {
-            callback(Err("系统通知权限未开启".into()));
+            callback(Err(crate::locale::tr(
+                "系统通知权限未开启",
+                "Notifications are disabled in System Settings",
+            )
+            .into()));
             return;
         }
         let content = UNMutableNotificationContent::new();
@@ -368,7 +409,11 @@ fn validate(notification: &ReminderNotification) -> Result<(), String> {
     .iter()
     .any(|s| s.trim().is_empty() || s.contains('\0'))
     {
-        return Err("通知标识、条目、修订与标题不能为空或包含空字符".into());
+        return Err(crate::locale::tr(
+            "通知标识、条目、修订与标题不能为空或包含空字符",
+            "Notification fields must be nonempty and contain no null characters",
+        )
+        .into());
     }
     Ok(())
 }

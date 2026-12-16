@@ -1,3 +1,4 @@
+use crate::locale::tr;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -18,10 +19,31 @@ const BLUR_RACE_WINDOW: Duration = Duration::from_millis(250);
 struct PanelBlurState(Mutex<Option<Instant>>);
 
 pub(crate) fn default_tooltip(app: &AppHandle) -> String {
-    format!(
-        "{}（时屿）",
-        app.config().product_name.as_deref().unwrap_or("Timelet")
-    )
+    let product = app.config().product_name.as_deref().unwrap_or("Timelet");
+    format!("{product}{}", tr("（时屿）", ""))
+}
+
+fn main_title() -> &'static str {
+    tr("时屿 · Timelet", "Timelet · Dates & Reminders")
+}
+
+struct MenuLabels {
+    open: MenuItem<tauri::Wry>,
+    quit: MenuItem<tauri::Wry>,
+}
+
+pub(crate) fn refresh_language(app: &AppHandle) {
+    let labels = app.state::<MenuLabels>();
+    let _ = labels.open.set_text(tr("打开主界面", "Open Timelet"));
+    let _ = labels.quit.set_text(tr("退出 Timelet", "Quit Timelet"));
+    if let Some(window) = app.get_webview_window("config") {
+        let _ = window.set_title(main_title());
+    }
+    if let Some(tray) = app.tray_by_id(crate::tray_display::TRAY_ID) {
+        let _ = tray.set_tooltip(Some(default_tooltip(app)));
+    }
+    #[cfg(target_os = "macos")]
+    let _ = app.run_on_main_thread(crate::notifications::refresh_actions);
 }
 
 pub fn init(app: &AppHandle) -> tauri::Result<()> {
@@ -32,10 +54,26 @@ pub fn init(app: &AppHandle) -> tauri::Result<()> {
     watch_panel(app);
     watch_panel_menu_events(app);
 
-    let open_main_item = MenuItem::with_id(app, "open-main", "打开主界面", true, None::<&str>)?;
-    let quit = MenuItem::with_id(app, "quit", "退出 Timelet", true, None::<&str>)?;
+    let open_main_item = MenuItem::with_id(
+        app,
+        "open-main",
+        tr("打开主界面", "Open Timelet"),
+        true,
+        None::<&str>,
+    )?;
+    let quit = MenuItem::with_id(
+        app,
+        "quit",
+        tr("退出 Timelet", "Quit Timelet"),
+        true,
+        None::<&str>,
+    )?;
     let menu = Menu::with_items(app, &[&open_main_item, &quit])?;
 
+    app.manage(MenuLabels {
+        open: open_main_item,
+        quit,
+    });
     TrayIconBuilder::with_id(crate::tray_display::TRAY_ID)
         // 托盘使用独立的黑色字形图标：实底应用图标作模板渲染会变成色块
         .icon_templated(tauri::include_image!("icons/tray.png"))
@@ -152,10 +190,7 @@ fn open_main_now(app: &AppHandle, action: Option<EntryAction>) {
         "config",
         tauri::WebviewUrl::App(page.into()),
     )
-    .title(format!(
-        "时屿 · {}",
-        app.config().product_name.as_deref().unwrap_or("Timelet")
-    ))
+    .title(main_title())
     .min_inner_size(375.0, 520.0);
 
     #[cfg(target_os = "macos")]
@@ -265,13 +300,19 @@ pub fn show_panel_menu(
     let edit_item = MenuItem::with_id(
         &app,
         "panel-edit",
-        "编辑详情",
+        tr("编辑详情", "Edit Details"),
         entry_id.is_some(),
         None::<&str>,
     )
     .map_err(|e| e.to_string())?;
-    let open_item = MenuItem::with_id(&app, "panel-open-main", "打开主界面", true, None::<&str>)
-        .map_err(|e| e.to_string())?;
+    let open_item = MenuItem::with_id(
+        &app,
+        "panel-open-main",
+        tr("打开主界面", "Open Timelet"),
+        true,
+        None::<&str>,
+    )
+    .map_err(|e| e.to_string())?;
     let menu = Menu::with_items(&app, &[&edit_item, &open_item]).map_err(|e| e.to_string())?;
 
     menu.popup(window).map_err(|e| e.to_string())

@@ -6,7 +6,7 @@ const { t } = useI18n();
 
 <template>
   <main class="placeholder">
-    <h1>Timelet（{{ t('app.name') }}）</h1>
+    <h1>{{ t('app.name') }}</h1>
     <p>{{ t('app.tagline') }}</p>
   </main>
 </template>

@@ -436,14 +436,22 @@ impl Store {
         near_isle: Option<bool>,
     ) -> Result<(), String> {
         if near_isle == Some(true) && entry.archived == Some(true) {
-            return Err("归档条目不能设为近屿".into());
+            return Err(crate::locale::tr(
+                "归档条目不能设为近屿",
+                "Archived entries cannot be featured.",
+            )
+            .into());
         }
         let id = entry.id.clone();
         let index = match self.entries.iter().position(|e| e.id == entry.id) {
             Some(index) => {
                 let existing = &self.entries[index];
                 if expected != Some(existing.updated_at.as_str()) {
-                    return Err("条目已在另一窗口变化，请保留草稿并重新打开最新条目".into());
+                    return Err(crate::locale::tr(
+                        "条目已在另一窗口变化，请保留草稿并重新打开最新条目",
+                        "Another window changed this entry. Keep your draft and reopen the entry.",
+                    )
+                    .into());
                 }
                 let plan_changed = existing.date != entry.date
                     || existing.time != entry.time
@@ -453,7 +461,11 @@ impl Store {
                 // 已发生的记录会与新时间/频率错配，必须先得到新的修订标识。
                 if let (Some(old), Some(new)) = (&existing.notification, &entry.notification) {
                     if old.revision == new.revision && (plan_changed || old != new) {
-                        return Err("提醒计划已变化，请生成新的通知规则修订后再保存".into());
+                        return Err(crate::locale::tr(
+                            "提醒计划已变化，请生成新的通知规则修订后再保存",
+                            "The reminder schedule changed. Refresh the rule before saving.",
+                        )
+                        .into());
                     }
                 }
                 if existing.archived == Some(true) && entry.archived != Some(true) {
@@ -471,7 +483,13 @@ impl Store {
                 self.entries[index] = entry;
                 index
             }
-            None if expected.is_some() => return Err("条目已被删除，未重新创建旧记录".into()),
+            None if expected.is_some() => {
+                return Err(crate::locale::tr(
+                    "条目已被删除，未重新创建旧记录",
+                    "This entry was deleted. It was not recreated.",
+                )
+                .into())
+            }
             None => {
                 self.entries.push(entry);
                 self.entries.len() - 1
@@ -546,16 +564,32 @@ impl Store {
             .entries
             .iter()
             .find(|entry| entry.id == entry_id)
-            .ok_or_else(|| "条目已被删除，提醒动作已取消".to_string())?;
+            .ok_or_else(|| {
+                crate::locale::tr(
+                    "条目已被删除，提醒动作已取消",
+                    "The entry was deleted. Reminder action canceled.",
+                )
+                .to_string()
+            })?;
         if entry.updated_at != expected_updated_at {
-            return Err("条目已在另一窗口变化，请刷新后重试提醒操作".into());
+            return Err(crate::locale::tr(
+                "条目已在另一窗口变化，请刷新后重试提醒操作",
+                "Another window changed this entry. Refresh and retry.",
+            )
+            .into());
         }
         let index = self
             .reminder_state
             .occurrences
             .iter()
             .position(|occurrence| occurrence.id == occurrence_id)
-            .ok_or_else(|| "提醒发生记录不存在或已被清理".to_string())?;
+            .ok_or_else(|| {
+                crate::locale::tr(
+                    "提醒发生记录不存在或已被清理",
+                    "This reminder no longer exists.",
+                )
+                .to_string()
+            })?;
         if self.reminder_state.occurrences[index].entry_id != entry_id {
             return Err("提醒发生记录与条目不一致".into());
         }
@@ -606,10 +640,18 @@ impl Store {
         let index = self.matching_occurrence(entry_id, occurrence_id, expected_updated_at)?;
         let occurrence = &mut self.reminder_state.occurrences[index];
         if occurrence.status == OccurrenceStatus::Completed {
-            return Err("已完成的提醒不能稍后重开".into());
+            return Err(crate::locale::tr(
+                "已完成的提醒不能稍后重开",
+                "Completed reminders cannot be snoozed.",
+            )
+            .into());
         }
         if until < occurrence.planned_at {
-            return Err("稍后时间不能早于原计划时间".into());
+            return Err(crate::locale::tr(
+                "稍后时间不能早于原计划时间",
+                "Choose a time after the original reminder.",
+            )
+            .into());
         }
         if occurrence.effective_at == until {
             return Ok(false);
@@ -633,14 +675,22 @@ impl Store {
         let index = self.matching_occurrence(entry_id, occurrence_id, expected_updated_at)?;
         let occurrence = &mut self.reminder_state.occurrences[index];
         if occurrence.status != OccurrenceStatus::Pending {
-            return Err("已完成的提醒不能重试".into());
+            return Err(crate::locale::tr(
+                "已完成的提醒不能重试",
+                "Completed reminders cannot be retried.",
+            )
+            .into());
         }
         if occurrence.delivery == crate::reminders::DeliveryStatus::NeedsConfirmation {
             // 保持原请求标识，交由调度器重新检查系统记录。
             return Ok(false);
         }
         if occurrence.delivery != crate::reminders::DeliveryStatus::Failed {
-            return Err("只有明确失败的提醒可以重试".into());
+            return Err(crate::locale::tr(
+                "只有明确失败的提醒可以重试",
+                "Only failed reminders can be retried.",
+            )
+            .into());
         }
         occurrence.delivery = crate::reminders::DeliveryStatus::Pending;
         occurrence.last_error = None;
@@ -675,7 +725,11 @@ impl Store {
             self.validated_occurrence(entry_id, occurrence_id, revision)?;
         let occurrence = &self.reminder_state.occurrences[index];
         if occurrence.delivery_suppressed {
-            return Err("提醒已完成或已取消投递，旧通知动作已失效".into());
+            return Err(crate::locale::tr(
+                "提醒已完成或已取消投递，旧通知动作已失效",
+                "This reminder was completed or canceled.",
+            )
+            .into());
         }
         let current_request = occurrence.submission_id.as_deref().unwrap_or(occurrence_id);
         if current_request != request_id
@@ -714,29 +768,56 @@ impl Store {
             .entries
             .iter()
             .find(|entry| entry.id == entry_id)
-            .ok_or_else(|| "条目已被删除，提醒动作已取消".to_string())?;
+            .ok_or_else(|| {
+                crate::locale::tr(
+                    "条目已被删除，提醒动作已取消",
+                    "The entry was deleted. Reminder action canceled.",
+                )
+                .to_string()
+            })?;
         if entry.archived == Some(true) {
-            return Err("条目已归档，提醒动作已取消".into());
+            return Err(crate::locale::tr(
+                "条目已归档，提醒动作已取消",
+                "The entry was archived. Reminder action canceled.",
+            )
+            .into());
         }
-        let rule = entry
-            .notification
-            .as_ref()
-            .ok_or_else(|| "条目已停用提醒，提醒动作已取消".to_string())?;
+        let rule = entry.notification.as_ref().ok_or_else(|| {
+            crate::locale::tr(
+                "条目已停用提醒，提醒动作已取消",
+                "Reminders are disabled for this entry.",
+            )
+            .to_string()
+        })?;
         if rule.revision != revision {
-            return Err("通知规则已更新，旧提醒动作已失效".into());
+            return Err(crate::locale::tr(
+                "通知规则已更新，旧提醒动作已失效",
+                "This notification is out of date.",
+            )
+            .into());
         }
         let index = self
             .reminder_state
             .occurrences
             .iter()
             .position(|occurrence| occurrence.id == occurrence_id)
-            .ok_or_else(|| "提醒发生记录不存在或已被清理".to_string())?;
+            .ok_or_else(|| {
+                crate::locale::tr(
+                    "提醒发生记录不存在或已被清理",
+                    "This reminder no longer exists.",
+                )
+                .to_string()
+            })?;
         let occurrence = &self.reminder_state.occurrences[index];
         if occurrence.entry_id != entry_id {
             return Err("提醒发生记录与条目不一致".into());
         }
         if occurrence.revision != revision {
-            return Err("通知规则已更新，旧提醒动作已失效".into());
+            return Err(crate::locale::tr(
+                "通知规则已更新，旧提醒动作已失效",
+                "This notification is out of date.",
+            )
+            .into());
         }
         if occurrence.planned_at < rule.enabled_at {
             return Err("提醒发生时间早于通知启用时间，旧动作已失效".into());
@@ -796,7 +877,9 @@ impl Store {
     fn create_group(&mut self, name: &str) -> Result<(), String> {
         let name = name.trim();
         if name.is_empty() || name.contains('\0') {
-            return Err("请填写有效的分组名称".into());
+            return Err(
+                crate::locale::tr("请填写有效的分组名称", "Enter a valid group name.").into(),
+            );
         }
         let name_key = name.to_lowercase();
         if self
@@ -804,7 +887,9 @@ impl Store {
             .iter()
             .any(|group| group.name.to_lowercase() == name_key)
         {
-            return Err("分组名称已存在".into());
+            return Err(
+                crate::locale::tr("分组名称已存在", "This group name is already in use.").into(),
+            );
         }
         self.groups.push(EntryGroup {
             id: self.new_group_id(),
@@ -816,15 +901,27 @@ impl Store {
     fn rename_group(&mut self, id: &str, name: &str, expected_name: &str) -> Result<(), String> {
         let name = name.trim();
         if name.is_empty() || name.contains('\0') {
-            return Err("请填写有效的分组名称".into());
+            return Err(
+                crate::locale::tr("请填写有效的分组名称", "Enter a valid group name.").into(),
+            );
         }
         let index = self
             .groups
             .iter()
             .position(|group| group.id == id)
-            .ok_or_else(|| "分组不存在，可能已在另一窗口删除".to_string())?;
+            .ok_or_else(|| {
+                crate::locale::tr(
+                    "分组不存在，可能已在另一窗口删除",
+                    "This group no longer exists.",
+                )
+                .to_string()
+            })?;
         if self.groups[index].name != expected_name {
-            return Err("分组已在另一窗口变化，请刷新后重试".into());
+            return Err(crate::locale::tr(
+                "分组已在另一窗口变化，请刷新后重试",
+                "Another window changed this group. Refresh and retry.",
+            )
+            .into());
         }
         let name_key = name.to_lowercase();
         let duplicate = self
@@ -833,7 +930,9 @@ impl Store {
             .enumerate()
             .any(|(other, group)| other != index && group.name.to_lowercase() == name_key);
         if duplicate {
-            return Err("分组名称已存在".into());
+            return Err(
+                crate::locale::tr("分组名称已存在", "This group name is already in use.").into(),
+            );
         }
         self.groups[index].name = name.to_string();
         Ok(())
@@ -844,9 +943,19 @@ impl Store {
             .groups
             .iter()
             .position(|group| group.id == id)
-            .ok_or_else(|| "分组不存在，可能已在另一窗口删除".to_string())?;
+            .ok_or_else(|| {
+                crate::locale::tr(
+                    "分组不存在，可能已在另一窗口删除",
+                    "This group no longer exists.",
+                )
+                .to_string()
+            })?;
         if self.groups[index].name != expected_name {
-            return Err("分组已在另一窗口变化，请刷新后重试".into());
+            return Err(crate::locale::tr(
+                "分组已在另一窗口变化，请刷新后重试",
+                "Another window changed this group. Refresh and retry.",
+            )
+            .into());
         }
         self.groups.remove(index);
         // 分组删除只解除引用，不删除条目或通知；批量推进时间戳让旧草稿全部失效。

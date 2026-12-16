@@ -91,17 +91,22 @@ impl Default for UpdaterState {
 
 impl UpdaterState {
     fn begin(&self, kind: OpKind) -> Result<u64, String> {
-        let mut inner = self
-            .inner
-            .lock()
-            .map_err(|_| "更新状态不可用，请重启应用")?;
+        let mut inner = self.inner.lock().map_err(|_| {
+            crate::locale::tr(
+                "更新状态不可用，请重启应用",
+                "Restart Timelet to restore the updater.",
+            )
+        })?;
         if let Some(active) = &inner.active {
             let label = match active.kind {
-                OpKind::Check => "更新检查",
-                OpKind::Download => "更新下载",
-                OpKind::Install => "更新安装",
+                OpKind::Check => crate::locale::tr("更新检查", "Update check"),
+                OpKind::Download => crate::locale::tr("更新下载", "Download"),
+                OpKind::Install => crate::locale::tr("更新安装", "Installation"),
             };
-            return Err(format!("{label}正在进行，请稍候"));
+            return Err(format!(
+                "{label}{}",
+                crate::locale::tr("正在进行，请稍候", " in progress. Please wait.")
+            ));
         }
         inner.epoch = inner.epoch.wrapping_add(1);
         inner.active = Some(ActiveOperation {
@@ -128,12 +133,18 @@ impl UpdaterState {
     }
 
     fn store_check(&self, epoch: u64, cached: Option<&CachedCheck>) -> Result<(), String> {
-        let mut inner = self
-            .inner
-            .lock()
-            .map_err(|_| "更新状态不可用，请重启应用")?;
+        let mut inner = self.inner.lock().map_err(|_| {
+            crate::locale::tr(
+                "更新状态不可用，请重启应用",
+                "Restart Timelet to restore the updater.",
+            )
+        })?;
         if inner.epoch != epoch {
-            return Err("更新检查已过期，请重新检查".into());
+            return Err(crate::locale::tr(
+                "更新检查已过期，请重新检查",
+                "Check for updates again.",
+            )
+            .into());
         }
         inner.checked = cached.cloned();
         Ok(())
@@ -155,29 +166,45 @@ impl UpdaterState {
     }
 
     fn stage(&self, epoch: u64, staged: StagedUpdate) -> Result<(), String> {
-        let mut inner = self
-            .inner
-            .lock()
-            .map_err(|_| "更新状态不可用，请重启应用")?;
+        let mut inner = self.inner.lock().map_err(|_| {
+            crate::locale::tr(
+                "更新状态不可用，请重启应用",
+                "Restart Timelet to restore the updater.",
+            )
+        })?;
         if inner.epoch != epoch {
-            return Err("下载结果已过期，请重新下载".into());
+            return Err(crate::locale::tr(
+                "下载结果已过期，请重新下载",
+                "This download expired. Download the update again.",
+            )
+            .into());
         }
         inner.staged = Some(staged);
         Ok(())
     }
 
     fn take_staged(&self, requested: &Version) -> Result<StagedUpdate, String> {
-        let mut inner = self
-            .inner
-            .lock()
-            .map_err(|_| "更新状态不可用，请重启应用")?;
+        let mut inner = self.inner.lock().map_err(|_| {
+            crate::locale::tr(
+                "更新状态不可用，请重启应用",
+                "Restart Timelet to restore the updater.",
+            )
+        })?;
         let Some(staged) = inner.staged.take() else {
-            return Err("没有可安装的更新，请先下载".into());
+            return Err(crate::locale::tr(
+                "没有可安装的更新，请先下载",
+                "Download an update before installing.",
+            )
+            .into());
         };
         if staged.check.version.cmp_precedence(requested) != Ordering::Equal {
             // 保留原下载内容，允许前端用正确版本再次调用安装。
             inner.staged = Some(staged);
-            return Err("已下载的更新版本与请求不一致，请重新下载".into());
+            return Err(crate::locale::tr(
+                "已下载的更新版本与请求不一致，请重新下载",
+                "Version mismatch. Download the update again.",
+            )
+            .into());
         }
         Ok(staged)
     }
@@ -374,7 +401,7 @@ pub async fn updater_check(
         .state::<UpdaterState>()
         .inner
         .lock()
-        .map_err(|_| "更新状态不可用")?
+        .map_err(|_| crate::locale::tr("更新状态不可用", "The updater is unavailable."))?
         .dismissed_version
         .clone();
     Ok(response)
@@ -391,7 +418,7 @@ pub fn updater_dismiss(
     app.state::<UpdaterState>()
         .inner
         .lock()
-        .map_err(|_| "更新状态不可用")?
+        .map_err(|_| crate::locale::tr("更新状态不可用", "The updater is unavailable."))?
         .dismissed_version = Some(version);
     Ok(())
 }
@@ -400,11 +427,14 @@ pub fn updater_dismiss(
 async fn run_check(app: &AppHandle, automatic: bool) -> Result<(CheckResponse, bool), String> {
     let (preferences, enabled) = read_preferences(app).await?;
     if automatic && !enabled {
-        return Err("自动检查已关闭".into());
+        return Err(crate::locale::tr("自动检查已关闭", "Automatic checks are off.").into());
     }
     let state = app.state::<UpdaterState>();
     if automatic {
-        let inner = state.inner.lock().map_err(|_| "更新状态不可用")?;
+        let inner = state
+            .inner
+            .lock()
+            .map_err(|_| crate::locale::tr("更新状态不可用", "The updater is unavailable."))?;
         if let Some(recent) = inner.recent.as_ref().filter(|r| r.reusable(&preferences)) {
             return recent.result.clone().map(|response| (response, false));
         }
@@ -434,8 +464,12 @@ pub async fn updater_download(
     on_progress: Channel<DownloadProgress>,
 ) -> Result<(), String> {
     ensure_config_window(&window)?;
-    let requested =
-        Version::parse(version.trim()).map_err(|error| format!("更新版本无效：{error}"))?;
+    let requested = Version::parse(version.trim()).map_err(|error| {
+        format!(
+            "{} {error}",
+            crate::locale::tr("更新版本无效：", "Invalid update version:")
+        )
+    })?;
     let state = app.state::<UpdaterState>();
     let epoch = state.begin(OpKind::Download)?;
     let result = download_inner(&app, &state, epoch, &requested, &on_progress).await;
@@ -451,8 +485,12 @@ pub async fn updater_install(
     version: String,
 ) -> Result<(), String> {
     ensure_config_window(&window)?;
-    let requested =
-        Version::parse(version.trim()).map_err(|error| format!("更新版本无效：{error}"))?;
+    let requested = Version::parse(version.trim()).map_err(|error| {
+        format!(
+            "{} {error}",
+            crate::locale::tr("更新版本无效：", "Invalid update version:")
+        )
+    })?;
     let state = app.state::<UpdaterState>();
     let epoch = state.begin(OpKind::Install)?;
     let result = install_inner(&app, &state, epoch, &requested).await;
@@ -473,7 +511,12 @@ async fn read_preferences(app: &AppHandle) -> Result<(UpdatePreferences, bool), 
         ))
     })
     .await
-    .map_err(|error| format!("读取更新设置失败：{error}"))?
+    .map_err(|error| {
+        format!(
+            "{} {error}",
+            crate::locale::tr("读取更新设置失败：", "Cannot read update settings:")
+        )
+    })?
 }
 
 async fn check_inner(
@@ -540,7 +583,11 @@ async fn check_feed(
             return Ok(no_update(current.to_string(), mirror));
         }
         ProbeResult::Transport(_) | ProbeResult::Status(_) | ProbeResult::InvalidManifest(_) => {
-            return Err("更新镜像返回了无效结果".into());
+            return Err(crate::locale::tr(
+                "更新镜像返回了无效结果",
+                "The update mirror returned an invalid response.",
+            )
+            .into());
         }
     };
 
@@ -550,13 +597,25 @@ async fn check_feed(
 
     let manifest_url = chosen.manifest_url.clone();
     let update = build_update(app, &manifest_url, &raw_json)?;
-    let restored =
-        Version::parse(&update.version).map_err(|error| format!("更新清单版本号无效：{error}"))?;
+    let restored = Version::parse(&update.version).map_err(|error| {
+        format!(
+            "{} {error}",
+            crate::locale::tr("更新清单版本号无效：", "Invalid manifest version:")
+        )
+    })?;
     if restored.cmp_precedence(&candidate.version) != Ordering::Equal {
-        return Err("更新清单版本与安装包信息不一致，已中止".into());
+        return Err(crate::locale::tr(
+            "更新清单版本与安装包信息不一致，已中止",
+            "Stopped because the manifest and package versions differ.",
+        )
+        .into());
     }
     if update.signature.trim().is_empty() {
-        return Err("更新清单缺少安装包签名，已中止".into());
+        return Err(crate::locale::tr(
+            "更新清单缺少安装包签名，已中止",
+            "Stopped because the manifest lacks a package signature.",
+        )
+        .into());
     }
     if fixture_bases.is_empty() {
         validate_production_package_url(&update.download_url)?;
@@ -610,10 +669,18 @@ async fn download_inner(
             let outcome = check_inner(app, &preferences).await?;
             state.store_check(epoch, outcome.cached.as_ref())?;
             let Some(check) = outcome.cached else {
-                return Err("该版本当前不可用，请重新检查更新".into());
+                return Err(crate::locale::tr(
+                    "该版本当前不可用，请重新检查更新",
+                    "This version is unavailable. Check for updates again.",
+                )
+                .into());
             };
             if check.version.cmp_precedence(requested) != Ordering::Equal {
-                return Err("该版本当前不可用，请重新检查更新".into());
+                return Err(crate::locale::tr(
+                    "该版本当前不可用，请重新检查更新",
+                    "This version is unavailable. Check for updates again.",
+                )
+                .into());
             }
             check
         }
@@ -651,7 +718,10 @@ async fn download_inner(
                 .await;
             match result {
                 Ok(bytes) if !progress_closed => Ok(bytes),
-                Ok(_) => Err(FetchError::Aborted("更新进度通道已关闭".into())),
+                Ok(_) => Err(FetchError::Aborted(
+                    crate::locale::tr("更新进度通道已关闭", "Update progress channel closed.")
+                        .into(),
+                )),
                 Err(error) => Err(FetchError::Updater(error)),
             }
         }
@@ -660,9 +730,15 @@ async fn download_inner(
         .await
         .map_err(|failure| failure.to_string())?;
     // 官方 download 已经校验签名；这里再校验一次，确保暂存内容与清单身份一致。
-    update
-        .verify(&bytes)
-        .map_err(|error| format!("更新包签名校验失败，已中止：{error}"))?;
+    update.verify(&bytes).map_err(|error| {
+        format!(
+            "{} {error}",
+            crate::locale::tr(
+                "更新包签名校验失败，已中止：",
+                "Invalid signature. Update stopped:"
+            )
+        )
+    })?;
     state.stage(epoch, StagedUpdate { check, bytes })
 }
 
@@ -677,21 +753,39 @@ async fn install_inner(
     if staged.check.channel_stable != preferences.channel_stable
         || staged.check.mirror_mode != preferences.mirror_mode
     {
-        return Err("更新设置已更改，请重新检查并下载".into());
+        return Err(crate::locale::tr(
+            "更新设置已更改，请重新检查并下载",
+            "Update settings changed. Check and download again.",
+        )
+        .into());
     }
     let update = update_for_check(app, &staged.check)?;
     if let Err(error) = update.verify(&staged.bytes) {
-        return Err(format!("更新包签名校验失败，已取消安装：{error}"));
+        return Err(format!(
+            "{} {error}",
+            crate::locale::tr(
+                "更新包签名校验失败，已取消安装：",
+                "Invalid signature. Installation canceled:"
+            )
+        ));
     }
     let (staged, result) = tauri::async_runtime::spawn_blocking(move || {
         let result = update.install(&staged.bytes);
         (staged, result)
     })
     .await
-    .map_err(|error| format!("安装任务失败：{error}"))?;
+    .map_err(|error| {
+        format!(
+            "{} {error}",
+            crate::locale::tr("安装任务失败：", "Installation task failed:")
+        )
+    })?;
     if let Err(error) = result {
         state.stage(epoch, staged)?;
-        return Err(format!("安装更新失败：{error}"));
+        return Err(format!(
+            "{} {error}",
+            crate::locale::tr("安装更新失败：", "Update installation failed:")
+        ));
     }
 
     #[cfg(target_os = "windows")]
@@ -724,7 +818,13 @@ fn parse_candidate(
     let version_text = raw_json
         .get("version")
         .and_then(Value::as_str)
-        .ok_or_else(|| "更新清单缺少 version 字段".to_string())?;
+        .ok_or_else(|| {
+            crate::locale::tr(
+                "更新清单缺少 version 字段",
+                "Missing version in update manifest.",
+            )
+            .to_string()
+        })?;
     let version = Version::parse(version_text)
         .map_err(|error| format!("更新清单版本号不符合 SemVer：{error}"))?;
     if stable_only && !version.pre.is_empty() {
@@ -953,7 +1053,10 @@ fn probe_error(outcomes: &[ProbeOutcome]) -> String {
         })
         .collect::<Vec<_>>()
         .join("；");
-    format!("无法连接更新服务器（{details}）")
+    format!(
+        "{} ({details})",
+        crate::locale::tr("无法连接更新服务器", "Cannot reach update servers")
+    )
 }
 
 fn ordered_mirrors(outcomes: &[ProbeOutcome], chosen: &'static str) -> Vec<&'static str> {
@@ -976,13 +1079,21 @@ fn update_for_check(
     check: &CachedCheck,
 ) -> Result<tauri_plugin_updater::Update, String> {
     let update = build_update(app, &check.manifest_url, &check.raw_json)?;
-    let restored =
-        Version::parse(&update.version).map_err(|error| format!("更新清单版本号无效：{error}"))?;
+    let restored = Version::parse(&update.version).map_err(|error| {
+        format!(
+            "{} {error}",
+            crate::locale::tr("更新清单版本号无效：", "Invalid manifest version:")
+        )
+    })?;
     if restored.cmp_precedence(&check.version) != Ordering::Equal
         || update.download_url != check.package_url
         || update.signature != check.signature
     {
-        return Err("更新清单内容与已检查结果不一致，已中止".into());
+        return Err(crate::locale::tr(
+            "更新清单内容与已检查结果不一致，已中止",
+            "Stopped because the manifest changed after checking.",
+        )
+        .into());
     }
     Ok(update)
 }
@@ -995,15 +1106,36 @@ fn build_update(
     let updater = app
         .updater_builder()
         .endpoints(vec![manifest_url.clone()])
-        .map_err(|error| format!("更新清单地址不安全：{error}"))?
+        .map_err(|error| {
+            format!(
+                "{} {error}",
+                crate::locale::tr("更新清单地址不安全：", "Unsafe manifest URL:")
+            )
+        })?
         .timeout(UPDATER_TIMEOUT)
         .configure_client(secure_redirects)
         .build()
-        .map_err(|error| format!("初始化更新器失败：{error}"))?;
+        .map_err(|error| {
+            format!(
+                "{} {error}",
+                crate::locale::tr("初始化更新器失败：", "Cannot start updater:")
+            )
+        })?;
     updater
         .restore_update(raw_json.clone())
-        .map_err(|error| format!("更新清单校验失败：{error}"))?
-        .ok_or_else(|| "当前版本已不满足该更新的安装条件".to_string())
+        .map_err(|error| {
+            format!(
+                "{} {error}",
+                crate::locale::tr("更新清单校验失败：", "Manifest verification failed:")
+            )
+        })?
+        .ok_or_else(|| {
+            crate::locale::tr(
+                "当前版本已不满足该更新的安装条件",
+                "The installed version is no longer eligible for this update.",
+            )
+            .to_string()
+        })
 }
 
 fn download_candidates(check: &CachedCheck, fixture_bases: &[Url]) -> Result<Vec<Url>, String> {
@@ -1065,20 +1197,40 @@ fn validate_fixture_package_url(package_url: &Url, fixture_bases: &[Url]) -> Res
 
 fn validate_production_package_url(url: &Url) -> Result<(), String> {
     if url.scheme() != "https" {
-        return Err("更新安装包必须使用 HTTPS，已中止".into());
+        return Err(crate::locale::tr(
+            "更新安装包必须使用 HTTPS，已中止",
+            "Blocked an update URL without HTTPS.",
+        )
+        .into());
     }
     if url.host_str() != Some("github.com") {
-        return Err("更新安装包域名不在允许列表内，已中止".into());
+        return Err(crate::locale::tr(
+            "更新安装包域名不在允许列表内，已中止",
+            "Blocked an untrusted update host.",
+        )
+        .into());
     }
     if !url.username().is_empty() || url.password().is_some() {
-        return Err("更新安装包地址不能包含认证信息，已中止".into());
+        return Err(crate::locale::tr(
+            "更新安装包地址不能包含认证信息，已中止",
+            "Blocked an update URL containing credentials.",
+        )
+        .into());
     }
     if url.port().is_some() && url.port() != Some(443) {
-        return Err("更新安装包端口不在允许列表内，已中止".into());
+        return Err(crate::locale::tr(
+            "更新安装包端口不在允许列表内，已中止",
+            "Blocked an untrusted update port.",
+        )
+        .into());
     }
     let path = url.path().to_ascii_lowercase();
     if !path.starts_with(PACKAGE_PATH_PREFIX) {
-        return Err("更新安装包路径不属于 Timelet 发布资源，已中止".into());
+        return Err(crate::locale::tr(
+            "更新安装包路径不属于 Timelet 发布资源，已中止",
+            "Blocked an update outside Timelet releases.",
+        )
+        .into());
     }
     Ok(())
 }
@@ -1132,7 +1284,9 @@ where
     Fut: Future<Output = Result<Vec<u8>, FetchError>>,
 {
     if candidates.is_empty() {
-        return Err(DownloadFailure::Transport("没有可用的更新镜像".into()));
+        return Err(DownloadFailure::Transport(
+            crate::locale::tr("没有可用的更新镜像", "No update mirrors are available.").into(),
+        ));
     }
     let total = candidates.len();
     let mut failures = Vec::new();
@@ -1142,13 +1296,18 @@ where
             Err(error) => match classify_fetch_error(&error) {
                 DownloadFailureClass::Signature => {
                     return Err(DownloadFailure::Signature(format!(
-                        "更新包签名校验失败，已中止下载：{}",
+                        "{} {}",
+                        crate::locale::tr(
+                            "更新包签名校验失败，已中止下载：",
+                            "Invalid signature. Download stopped:"
+                        ),
                         fetch_error_message(&error)
                     )));
                 }
                 DownloadFailureClass::Fatal => {
                     return Err(DownloadFailure::Fatal(format!(
-                        "下载更新失败：{}",
+                        "{} {}",
+                        crate::locale::tr("下载更新失败：", "Download failed:"),
                         fetch_error_message(&error)
                     )));
                 }
@@ -1166,7 +1325,8 @@ where
         }
     }
     Err(DownloadFailure::Transport(format!(
-        "更新下载失败（{}）",
+        "{} ({})",
+        crate::locale::tr("更新下载失败", "Download failed"),
         failures.join("；")
     )))
 }
