@@ -191,7 +191,7 @@ export function isExpiredCountdown(
     : addDays(entryDeadline(entry), 1).getTime() <= nowMs;
 }
 
-type Translate = (key: string, params?: Record<string, string | number>) => string;
+type Translate = (key: string, params?: Record<string, string | number>, plural?: number) => string;
 
 // 提醒以“今天 / 日期 + 时刻”表达待办瞬间，而不是剩余天数。
 function reminderDayText(entry: Entry, nowMs: number, t: Translate, timing?: EntryTiming): string {
@@ -230,15 +230,19 @@ export function formatEntryText(
   const unit = entry.displayUnit ?? 'day';
   const value = entryUnitValue(entry, unit, nowMs) ?? 0;
   if (entry.entryType === 'elapsed') {
-    if (days < 0) return t('panel.notStarted', { days: -days });
-    if (unit !== 'day' && value > 0) return t(`panel.elapsedUnits.${unit}`, { n: value });
-    return t('panel.elapsed', { days });
+    if (days < 0) return t('panel.notStarted', { days: -days }, -days);
+    if (unit !== 'day' && value > 0) return t(`panel.elapsedUnits.${unit}`, { n: value }, value);
+    return t('panel.elapsed', { days }, days);
   }
   if (days === 0) return t('panel.today');
   if (unit !== 'day' && Math.abs(value) > 0) {
-    return t(`panel.${days > 0 ? 'units' : 'expiredUnits'}.${unit}`, { n: Math.abs(value) });
+    return t(
+      `panel.${days > 0 ? 'units' : 'expiredUnits'}.${unit}`,
+      { n: Math.abs(value) },
+      Math.abs(value),
+    );
   }
-  return t(days > 0 ? 'panel.daysLeft' : 'panel.expired', { days: Math.abs(days) });
+  return t(days > 0 ? 'panel.daysLeft' : 'panel.expired', { days: Math.abs(days) }, Math.abs(days));
 }
 
 function compactDuration(unit: DisplayUnit, value: number, t: Translate): string {

@@ -36,11 +36,17 @@ struct Backup {
 impl Backup {
     fn parse(json: &str) -> Result<Store, String> {
         if json.len() > MAX_BYTES {
-            return Err("备份文件超过 32 MiB".into());
+            return Err(
+                crate::locale::tr("备份文件超过 32 MiB", "The backup exceeds 32 MiB.").into(),
+            );
         }
         let backup: Self = serde_json::from_str(json).map_err(|error| error.to_string())?;
         if backup.format != FORMAT || backup.version != VERSION {
-            return Err("无法识别备份格式或版本".into());
+            return Err(crate::locale::tr(
+                "无法识别备份格式或版本",
+                "Unknown backup format or version.",
+            )
+            .into());
         }
         validate_shape(&serde_json::from_str(json).map_err(|error| error.to_string())?)?;
         validate(&backup.data)?;
@@ -57,7 +63,9 @@ impl Backup {
         };
         let bytes = serde_json::to_vec_pretty(&backup).map_err(|error| error.to_string())?;
         if bytes.len() > MAX_BYTES {
-            return Err("备份文件超过 32 MiB".into());
+            return Err(
+                crate::locale::tr("备份文件超过 32 MiB", "The backup exceeds 32 MiB.").into(),
+            );
         }
         static SEQUENCE: AtomicU64 = AtomicU64::new(0);
         let file = folder.join(format!(
@@ -86,11 +94,17 @@ fn validate_shape(json: &serde_json::Value) -> Result<(), String> {
     let data = json
         .get("data")
         .and_then(Value::as_object)
-        .ok_or("备份数据必须是对象")?;
+        .ok_or(crate::locale::tr(
+            "备份数据必须是对象",
+            "Backup data must be an object.",
+        ))?;
     let settings = data
         .get("settings")
         .and_then(Value::as_object)
-        .ok_or("设置必须是对象")?;
+        .ok_or(crate::locale::tr(
+            "设置必须是对象",
+            "Settings must be an object.",
+        ))?;
     for key in [
         "launchAtLogin",
         "hideAppIcon",
@@ -99,14 +113,20 @@ fn validate_shape(json: &serde_json::Value) -> Result<(), String> {
         "trayDisplay",
     ] {
         if !settings.contains_key(key) {
-            return Err(format!("备份缺少设置字段 {key}"));
+            return Err(format!(
+                "{} {key}",
+                crate::locale::tr("备份缺少设置字段", "Missing backup setting")
+            ));
         }
     }
 
     let entries = data
         .get("entries")
         .and_then(Value::as_array)
-        .ok_or("备份条目必须是数组")?;
+        .ok_or(crate::locale::tr(
+            "备份条目必须是数组",
+            "Backup entries must be an array.",
+        ))?;
     if entries.iter().any(|entry| {
         !entry.is_object()
             || entry
@@ -120,14 +140,21 @@ fn validate_shape(json: &serde_json::Value) -> Result<(), String> {
                 .and_then(|state| state.get("occurrences")),
         )
     {
-        return Err("备份条目、分组或提醒必须使用具名字段".into());
+        return Err(crate::locale::tr(
+            "备份条目、分组或提醒必须使用具名字段",
+            "Backup entries, groups and reminders require named fields.",
+        )
+        .into());
     }
     Ok(())
 }
 
 fn validate(store: &Store) -> Result<(), String> {
     store.validate()?;
-    let settings = store.settings.as_ref().ok_or("备份缺少设置")?;
+    let settings = store.settings.as_ref().ok_or(crate::locale::tr(
+        "备份缺少设置",
+        "Missing backup settings.",
+    ))?;
     if let TrayDisplay::Specific { entry_id } = &settings.tray_display {
         if settings.tray_fallback.is_some()
             || !store
@@ -135,10 +162,10 @@ fn validate(store: &Store) -> Result<(), String> {
                 .iter()
                 .any(|entry| entry.id == *entry_id && entry.archived != Some(true))
         {
-            return Err("菜单栏条目引用无效".into());
+            return Err(crate::locale::tr("菜单栏条目引用无效", "Invalid menu bar entry.").into());
         }
     } else if settings.tray_display == TrayDisplay::Recent && settings.tray_fallback.is_some() {
-        return Err("菜单栏回退状态无效".into());
+        return Err(crate::locale::tr("菜单栏回退状态无效", "Invalid menu bar fallback.").into());
     }
     for entry in &store.entries {
         if entry.id.trim().is_empty()
@@ -232,7 +259,11 @@ impl ImportPreview {
     fn install(&self, generation: u64, prepared: Prepared) -> Result<(), String> {
         let mut state = self.0.lock().map_err(|error| error.to_string())?;
         if state.generation != generation {
-            return Err("导入预览已失效，请重新选择文件".into());
+            return Err(crate::locale::tr(
+                "导入预览已失效，请重新选择文件",
+                "Preview expired. Select the file again.",
+            )
+            .into());
         }
         state.prepared = Some(prepared);
         Ok(())
@@ -383,7 +414,11 @@ fn restore(
             || current.near_isle_entry_id != baseline.near_isle_entry_id
             || current.reminder_state.paused_until != baseline.reminder_state.paused_until
         {
-            return Err("本地数据已变化，请重新选择文件预览".into());
+            return Err(crate::locale::tr(
+                "本地数据已变化，请重新选择文件预览",
+                "Local data changed. Select the file again to preview.",
+            )
+            .into());
         }
         let mut next = match strategy {
             Strategy::Merge => merge(current.clone(), prepared.incoming),
@@ -406,8 +441,14 @@ fn restore(
         validate(&next)?;
         let file = Backup::write(current.clone(), folder, "before-import")?;
         // Publish the restored entries, reminder state and settings in a single rename.
-        let before = current.settings.ok_or("当前设置缺失")?;
-        let after = next.settings.clone().ok_or("导入设置缺失")?;
+        let before = current.settings.ok_or(crate::locale::tr(
+            "当前设置缺失",
+            "Missing current settings.",
+        ))?;
+        let after = next.settings.clone().ok_or(crate::locale::tr(
+            "导入设置缺失",
+            "Missing imported settings.",
+        ))?;
         *store = next;
         result = Some((file, before, after));
         Ok(())
@@ -526,7 +567,10 @@ fn import(app: &AppHandle, token: String, strategy: Strategy) -> Result<SavedBac
     let prepared = app
         .state::<ImportPreview>()
         .take(&token)?
-        .ok_or("导入预览已失效，请重新选择文件")?;
+        .ok_or(crate::locale::tr(
+            "导入预览已失效，请重新选择文件",
+            "Preview expired. Select the file again.",
+        ))?;
     let guard = settings.update_guard()?;
     let (path, before, after) = restore(&live.0, prepared, strategy, &folder(app)?, &settings)?;
     let mut warnings = Vec::new();

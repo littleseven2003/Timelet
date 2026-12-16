@@ -1,4 +1,5 @@
 mod backup;
+mod locale;
 mod persistence;
 mod reminder_commands;
 pub mod reminders;

@@ -323,7 +323,13 @@ fn reconcile(state: &mut ReminderState, system: Option<&SystemNotifications>) ->
                 occurrence.last_error = None;
                 DeliveryStatus::Submitted
             } else {
-                occurrence.last_error = Some("系统中找不到提交记录，需要确认".into());
+                occurrence.last_error = Some(
+                    crate::locale::tr(
+                        "系统中找不到提交记录，需要确认",
+                        "No system record found. Check notification delivery.",
+                    )
+                    .into(),
+                );
                 DeliveryStatus::NeedsConfirmation
             };
             changed = true;

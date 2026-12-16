@@ -1,5 +1,7 @@
 import { invoke } from '@tauri-apps/api/core';
+import type { Locale } from '../i18n';
 
+export type Language = 'system' | Locale;
 export type ThemeMode = 'system' | 'light' | 'dark';
 
 export type TrayDisplay = { mode: 'icon' | 'recent' } | { mode: 'specific'; entryId: string };
@@ -17,6 +19,7 @@ export interface AppSettings {
   showExpired: boolean;
   /** 外观主题：跟随系统 / 浅色 / 深色 */
   theme?: ThemeMode;
+  language?: Language | null;
   panelLimit?: number;
   trayDisplay: TrayDisplay;
   trayFallback?: TrayFallback;
@@ -30,7 +33,7 @@ export interface AppSettings {
   ignoredUpdateVersion: string | null;
 }
 
-export const getSettings = () => invoke<AppSettings>('settings_get');
+export const getSettings = () => invoke<AppSettings & { resolvedLanguage: Locale }>('settings_get');
 
 export const saveSettings = (
   settings: AppSettings,

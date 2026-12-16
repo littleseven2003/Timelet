@@ -1,12 +1,18 @@
 import { createI18n } from 'vue-i18n';
 import zhCN from './locales/zh-CN';
+import enUS from './locales/en-US';
 
-// 首版仅中文；en-US 语言包已预留，目录结构与注册方式保留双语扩展能力
+export type Locale = 'zh-CN' | 'en-US';
+
 export const i18n = createI18n({
   legacy: false,
-  locale: 'zh-CN',
-  fallbackLocale: 'zh-CN',
-  messages: {
-    'zh-CN': zhCN,
-  },
+  locale: globalThis.navigator?.language.toLowerCase().startsWith('zh') ? 'zh-CN' : 'en-US',
+  fallbackLocale: 'en-US',
+  messages: { 'zh-CN': zhCN, 'en-US': enUS },
 });
+
+export function applyLanguage(locale: Locale) {
+  i18n.global.locale.value = locale;
+  document.documentElement.lang = locale === 'zh-CN' ? 'zh-CN' : 'en';
+}
+applyLanguage(i18n.global.locale.value);

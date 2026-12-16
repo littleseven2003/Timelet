@@ -6,7 +6,7 @@ import { useSettings } from '../composables/useSettings';
 import { useEntries } from '../composables/useEntries';
 import { selectableTrayEntries, specificTrayDisplay } from '../utils/trayDisplay';
 import { useReminders } from '../composables/useReminders';
-import type { AppSettings, ThemeMode } from '../api/settings';
+import type { AppSettings, Language, ThemeMode } from '../api/settings';
 import {
   cancelBackupPreview,
   exportBackup,
@@ -102,6 +102,11 @@ const backupBusy = ref(false);
 const disabled = computed(
   () => !loaded.value || busy.value || !!error.value || launchBusy.value || backupBusy.value,
 );
+const languages = computed(() => [
+  { value: 'system', label: t('settings.themes.system') },
+  { value: 'zh-CN', label: '简体中文' },
+  { value: 'en-US', label: 'English' },
+]);
 const themes = computed(() =>
   ['system', 'light', 'dark'].map((value) => ({ value, label: t(`settings.themes.${value}`) })),
 );
@@ -113,7 +118,7 @@ async function readLaunch() {
     launchEnabled.value = await isEnabled();
     launchKnown.value = true;
   } catch (cause) {
-    actionError.value = `${t('settings.launchError')}：${String(cause)}`;
+    actionError.value = `${t('settings.launchError')} ${String(cause)}`;
   }
 }
 onMounted(readLaunch);
@@ -151,7 +156,7 @@ async function toggleLaunch(enabled: boolean) {
     }
     message.value = t('common.saved');
   } catch (cause) {
-    actionError.value = `${actionError.value} ${t('settings.launchError')}：${String(cause)}`;
+    actionError.value = `${actionError.value} ${t('settings.launchError')} ${String(cause)}`;
   } finally {
     await readLaunch();
     launchBusy.value = false;
@@ -250,7 +255,12 @@ function confirmImport() {
           {{ t('common.retry') }}
         </button>
       </FeedbackToast>
-      <FeedbackToast v-if="message" :message="message" @dismiss="message = ''" />
+      <FeedbackToast
+        v-if="message"
+        class="saved-toast"
+        :message="message"
+        @dismiss="message = ''"
+      />
     </Teleport>
     <fieldset :disabled="disabled">
       <legend>{{ t('settings.groupGeneral') }}</legend>
@@ -346,6 +356,17 @@ function confirmImport() {
     </fieldset>
     <fieldset :disabled="disabled">
       <legend>{{ t('settings.groupAppearance') }}</legend>
+      <div class="settings-row">
+        <span
+          ><strong id="language-label">{{ t('settings.language') }}</strong></span
+        >
+        <SegmentedControl
+          :model-value="settings.language ?? 'system'"
+          :options="languages"
+          aria-labelledby="language-label"
+          @update:model-value="save({ language: $event as Language })"
+        />
+      </div>
       <div class="settings-row">
         <span
           ><strong id="theme-label">{{ t('settings.theme') }}</strong
@@ -492,6 +513,11 @@ function confirmImport() {
 </template>
 
 <style scoped>
+@media (max-width: 600px) {
+  .saved-toast {
+    justify-self: end;
+  }
+}
 .settings {
   max-width: var(--ts-content-width);
   display: grid;

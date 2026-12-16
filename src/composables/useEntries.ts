@@ -1,3 +1,4 @@
+import { i18n } from '../i18n';
 import { computed, onMounted, onBeforeUnmount, ref } from 'vue';
 import type { Entry, EntryGroup } from '../types/entry';
 import {
@@ -79,7 +80,7 @@ async function retry() {
   if (isAppActive()) await reload();
 }
 async function mutate(action: (mutationId: string) => Promise<void>) {
-  if (busy.value) throw new Error('操作正在保存，请稍候');
+  if (busy.value) throw new Error(i18n.global.t('common.saving'));
   busy.value = true;
   try {
     await action(createMutationId());
@@ -121,7 +122,7 @@ export function useEntries() {
     const target = entries.value.find((entry) => entry.id === id);
     if (target) await upsert({ ...target, archived, updatedAt: new Date().toISOString() });
   };
-  const duplicate = async (id: string, suffix = '（副本）') => {
+  const duplicate = async (id: string, suffix = i18n.global.t('config.copySuffix')) => {
     const target = entries.value.find((entry) => entry.id === id);
     if (!target) return;
     const now = new Date().toISOString();

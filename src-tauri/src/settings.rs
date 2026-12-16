@@ -48,6 +48,7 @@ pub struct Settings {
     pub show_expired: bool,
     // 外观主题（system/light/dark），缺失跟随系统
     pub theme: Option<String>,
+    pub language: Option<String>,
     pub panel_limit: usize,
     pub tray_display: TrayDisplay,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -65,6 +66,7 @@ impl Default for Settings {
             hide_app_icon: false,
             show_expired: true,
             theme: None,
+            language: None,
             panel_limit: 6,
             tray_display: TrayDisplay::default(),
             tray_fallback: None,
@@ -78,6 +80,12 @@ impl Default for Settings {
 
 impl Document for Settings {
     fn validate(&self) -> Result<(), String> {
+        if !matches!(
+            self.language.as_deref(),
+            None | Some("system" | "zh-CN" | "en-US")
+        ) {
+            return Err(crate::locale::tr("不支持的界面语言", "Unsupported language").into());
+        }
         if !matches!(
             self.theme.as_deref(),
             None | Some("system" | "light" | "dark")
@@ -210,6 +218,8 @@ pub fn init(app: &AppHandle) -> tauri::Result<()> {
         path(app)?,
         app.state::<EntryStore>().inner().clone(),
     ));
+    let settings = app.state::<SettingsStore>().read().unwrap_or_default();
+    crate::locale::apply(crate::locale::resolve(settings.language.as_deref()));
     Ok(())
 }
 
@@ -217,11 +227,24 @@ fn path(app: &AppHandle) -> tauri::Result<PathBuf> {
     Ok(app.path().app_data_dir()?.join(SETTINGS_FILE))
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SettingsResponse {
+    #[serde(flatten)]
+    settings: Settings,
+    resolved_language: crate::locale::Locale,
+}
+
 #[tauri::command]
-pub async fn settings_get(app: AppHandle) -> Result<Settings, String> {
-    tauri::async_runtime::spawn_blocking(move || tray_snapshot(&app).map(|(settings, _)| settings))
-        .await
-        .map_err(|error| error.to_string())?
+pub async fn settings_get(app: AppHandle) -> Result<SettingsResponse, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        tray_snapshot(&app).map(|(settings, _)| SettingsResponse {
+            resolved_language: crate::locale::resolve(settings.language.as_deref()),
+            settings,
+        })
+    })
+    .await
+    .map_err(|error| error.to_string())?
 }
 
 pub fn apply_startup_visibility(app: &AppHandle) {
@@ -754,4 +777,18 @@ mod tests {
             "{broken"
         );
     }
+}
+
+#[test]
+fn language_migrates_and_round_trips() {
+    let mut settings: Settings = serde_json::from_str(r#"{"theme":"dark"}"#).unwrap();
+    assert_eq!(settings.language, None);
+    for language in [None, Some("zh-CN"), Some("en-US"), Some("system")] {
+        settings.language = language.map(str::to_owned);
+        settings.validate().unwrap();
+        let json = serde_json::to_value(&settings).unwrap();
+        assert_eq!(serde_json::from_value::<Settings>(json).unwrap(), settings);
+    }
+    settings.language = Some("fr".into());
+    assert!(settings.validate().is_err());
 }

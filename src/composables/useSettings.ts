@@ -1,3 +1,4 @@
+import { applyLanguage, i18n } from '../i18n';
 import { computed, onMounted, onBeforeUnmount, ref, watch } from 'vue';
 import { getSettings, saveSettings, type AppSettings } from '../api/settings';
 import {
@@ -44,8 +45,9 @@ watch(
 async function refresh() {
   const current = ++generation;
   try {
-    const next = await getSettings();
+    const { resolvedLanguage, ...next } = await getSettings();
     if (current === generation) {
+      applyLanguage(resolvedLanguage);
       settings.value = next;
       loaded.value = true;
       loadError.value = '';
@@ -83,7 +85,8 @@ async function retry() {
 }
 
 async function persist(patch: Partial<AppSettings>) {
-  if (busy.value || !loaded.value || error.value) throw new Error('请先成功读取设置后再保存');
+  if (busy.value || !loaded.value || error.value)
+    throw new Error(i18n.global.t('common.settingsUnavailable'));
   busy.value = true;
   const next = { ...settings.value, ...patch };
   try {

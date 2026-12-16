@@ -116,7 +116,11 @@ pub(crate) async fn reminder_request_permission(app: AppHandle) -> Result<bool, 
         use std::sync::mpsc::sync_channel;
 
         if !crate::notifications::available() {
-            return Err("请在 macOS 应用包中请求系统通知权限".into());
+            return Err(crate::locale::tr(
+                "请在 macOS 应用包中请求系统通知权限",
+                "Open the macOS app to request notification access.",
+            )
+            .into());
         }
         let (reply, receiver) = sync_channel(1);
         app.run_on_main_thread(move || {
@@ -129,7 +133,13 @@ pub(crate) async fn reminder_request_permission(app: AppHandle) -> Result<bool, 
             // 等待明确的用户选择，权限弹窗的交互时间独立于后台通知提交。
             receiver
                 .recv_timeout(std::time::Duration::from_secs(120))
-                .map_err(|_| "未收到系统授权结果".to_string())?
+                .map_err(|_| {
+                    crate::locale::tr(
+                        "未收到系统授权结果",
+                        "No permission response from the system.",
+                    )
+                    .to_string()
+                })?
         })
         .await
         .map_err(|error| error.to_string())?
@@ -137,7 +147,11 @@ pub(crate) async fn reminder_request_permission(app: AppHandle) -> Result<bool, 
     #[cfg(not(target_os = "macos"))]
     {
         let _ = app;
-        Err("此平台尚未适配系统通知".into())
+        Err(crate::locale::tr(
+            "此平台尚未适配系统通知",
+            "System notifications are unavailable on this platform.",
+        )
+        .into())
     }
 }
 
@@ -157,7 +171,11 @@ pub(crate) fn reminder_open_settings(app: AppHandle) -> Result<(), String> {
     #[cfg(not(target_os = "macos"))]
     {
         let _ = app;
-        Err("此平台尚未适配系统通知".into())
+        Err(crate::locale::tr(
+            "此平台尚未适配系统通知",
+            "System notifications are unavailable on this platform.",
+        )
+        .into())
     }
 }
 
@@ -234,7 +252,11 @@ pub(crate) async fn reminder_pause(
     let store = state.inner().clone();
     run_blocking(move || {
         if until <= Utc::now() {
-            return Err("暂停截止时间必须在未来".into());
+            return Err(crate::locale::tr(
+                "暂停截止时间必须在未来",
+                "Choose a future time to resume reminders.",
+            )
+            .into());
         }
         Ok(publish(
             &app,
@@ -280,10 +302,16 @@ pub(crate) async fn reminder_retry(
 fn snooze_until(now: DateTime<Utc>, minutes: Option<u32>) -> Result<DateTime<Utc>, String> {
     let minutes = minutes.unwrap_or(10);
     if !matches!(minutes, 5 | 10 | 30) {
-        return Err("稍后提醒仅支持 5、10 或 30 分钟".into());
+        return Err(crate::locale::tr(
+            "稍后提醒仅支持 5、10 或 30 分钟",
+            "Snooze for 5, 10 or 30 minutes.",
+        )
+        .into());
     }
     now.checked_add_signed(TimeDelta::minutes(i64::from(minutes)))
-        .ok_or_else(|| "稍后时间超出可用范围".into())
+        .ok_or_else(|| {
+            crate::locale::tr("稍后时间超出可用范围", "Snooze time is out of range.").into()
+        })
 }
 
 fn publish(
@@ -373,9 +401,13 @@ mod native {
         start(Box::new(move |response| {
             let _ = reply.try_send(response);
         }));
-        receiver
-            .recv_timeout(RECEIPT_TIMEOUT)
-            .map_err(|_| "未收到系统通知中心回执".into())
+        receiver.recv_timeout(RECEIPT_TIMEOUT).map_err(|_| {
+            crate::locale::tr(
+                "未收到系统通知中心回执",
+                "No response from Notification Center.",
+            )
+            .into()
+        })
     }
 
     impl NotificationAdapter for MacNotifications {
@@ -406,7 +438,11 @@ mod native {
                             entry_id: entry_id.clone(),
                             revision: revision.clone(),
                             title: title.clone(),
-                            body: "点击查看提醒。".into(),
+                            body: crate::locale::tr(
+                                "点击查看提醒。",
+                                "Click to view this reminder.",
+                            )
+                            .into(),
                         },
                         reply,
                     ) {
@@ -420,7 +456,13 @@ mod native {
             match rx.recv_timeout(RECEIPT_TIMEOUT) {
                 Ok(Ok(())) => SubmitResult::Accepted,
                 Ok(Err(error)) => SubmitResult::Failed(error),
-                Err(_) => SubmitResult::Uncertain("未收到系统通知提交回执".into()),
+                Err(_) => SubmitResult::Uncertain(
+                    crate::locale::tr(
+                        "未收到系统通知提交回执",
+                        "Notification delivery was not confirmed.",
+                    )
+                    .into(),
+                ),
             }
         }
 

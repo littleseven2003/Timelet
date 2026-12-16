@@ -70,6 +70,12 @@ pub(crate) fn start(app: &AppHandle) -> tauri::Result<()> {
                 {
                     match settings::tray_snapshot(&app) {
                         Ok((settings, entries)) => {
+                            if crate::locale::apply(crate::locale::resolve(
+                                settings.language.as_deref(),
+                            )) {
+                                crate::tray::refresh_language(&app);
+                                applied = None;
+                            }
                             mode = settings.tray_display;
                             entry = select_entry(&mode, entries);
                             degraded = false;

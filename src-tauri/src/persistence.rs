@@ -82,27 +82,51 @@ impl<T: Document> DataFile<T> {
                     backup: None,
                 });
             }
-            Err(error) => return Err(self.error("读取失败，原文件未被覆盖", error)),
+            Err(error) => {
+                return Err(self.error(
+                    crate::locale::tr(
+                        "读取失败，原文件未被覆盖",
+                        "Could not read the file. The original is intact.",
+                    ),
+                    error,
+                ))
+            }
         };
         // 当前版本一次解析完成；旧版本由各自的 parse 覆盖返回迁移值与永久备份名。
         let (value, backup) = match T::parse(&bytes) {
             Ok(Parsed::Current(value)) => (value, None),
             Ok(Parsed::Migrated(value, backup)) => (value, Some(backup)),
-            Err(ParseError::Current(error)) => {
-                return Err(self.error("内容无法识别，已停止写入；请保留原文件并检查备份", error))
-            }
+            Err(ParseError::Current(error)) => return Err(self.error(
+                crate::locale::tr(
+                    "内容无法识别，已停止写入；请保留原文件并检查备份",
+                    "Unrecognized data. Writes stopped. Keep the original and check your backup.",
+                ),
+                error,
+            )),
             Err(ParseError::Migration(error)) => {
-                return Err(self.error("迁移失败，已停止写入", error))
+                return Err(self.error(
+                    crate::locale::tr("迁移失败，已停止写入", "Migration failed. Writes stopped."),
+                    error,
+                ))
             }
         };
         if backup.is_some() {
-            value
-                .validate()
-                .map_err(|error| self.error("迁移后的数据校验失败，已停止写入", error))?;
+            value.validate().map_err(|error| {
+                self.error(
+                    crate::locale::tr(
+                        "迁移后的数据校验失败，已停止写入",
+                        "Migrated data failed validation. Writes stopped.",
+                    ),
+                    error,
+                )
+            })?;
         } else {
-            value
-                .validate()
-                .map_err(|error| self.error("校验失败，已停止写入", error))?;
+            value.validate().map_err(|error| {
+                self.error(
+                    crate::locale::tr("校验失败，已停止写入", "Validation failed. Writes stopped."),
+                    error,
+                )
+            })?;
         }
         Ok(Snapshot {
             value,
@@ -116,12 +140,22 @@ impl<T: Document> DataFile<T> {
         &self,
         inspect: impl FnOnce(T) -> Result<R, String>,
     ) -> Result<R, String> {
-        let _guard = self.lock.lock().map_err(|_| "数据正在恢复，请重启应用")?;
+        let _guard = self.lock.lock().map_err(|_| {
+            crate::locale::tr(
+                "数据正在恢复，请重启应用",
+                "Restart Timelet to recover your data.",
+            )
+        })?;
         inspect(self.load()?.value)
     }
 
     pub fn read(&self) -> Result<T, String> {
-        let _guard = self.lock.lock().map_err(|_| "数据正在恢复，请重启应用")?;
+        let _guard = self.lock.lock().map_err(|_| {
+            crate::locale::tr(
+                "数据正在恢复，请重启应用",
+                "Restart Timelet to recover your data.",
+            )
+        })?;
         let snapshot = self.load()?;
         if let Some(backup) = snapshot.backup {
             // 旧文件先落永久备份，再通过同一原子替换路径升级；失败时 read 报错而不是返回未落盘状态。
@@ -149,7 +183,12 @@ impl<T: Document> DataFile<T> {
         &self,
         mutate: impl FnOnce(&mut T) -> Result<bool, String>,
     ) -> Result<bool, String> {
-        let _guard = self.lock.lock().map_err(|_| "数据正在恢复，请重启应用")?;
+        let _guard = self.lock.lock().map_err(|_| {
+            crate::locale::tr(
+                "数据正在恢复，请重启应用",
+                "Restart Timelet to recover your data.",
+            )
+        })?;
         // 每次写入前重新校验，外部损坏或高版本文件同样不能被旧状态覆盖。
         let mut snapshot = self.load()?;
         let changed = mutate(&mut snapshot.value)?;
@@ -168,11 +207,25 @@ impl<T: Document> DataFile<T> {
                 Ok(Parsed::Current(_)) => {
                     return Err(self.error("迁移源文件无法重新迁移，已停止写入", "内部状态不一致"))
                 }
-                Err(error) => return Err(self.error("迁移失败，已停止写入", error)),
+                Err(error) => {
+                    return Err(self.error(
+                        crate::locale::tr(
+                            "迁移失败，已停止写入",
+                            "Migration failed. Writes stopped.",
+                        ),
+                        error,
+                    ))
+                }
             };
-            value
-                .validate()
-                .map_err(|error| self.error("迁移后的数据校验失败，已停止写入", error))?;
+            value.validate().map_err(|error| {
+                self.error(
+                    crate::locale::tr(
+                        "迁移后的数据校验失败，已停止写入",
+                        "Migrated data failed validation. Writes stopped.",
+                    ),
+                    error,
+                )
+            })?;
             let bytes = serde_json::to_vec_pretty(&value).map_err(|e| e.to_string())?;
             self.commit(Some(source), Some(backup), true, &bytes)?;
             return Ok(false);
@@ -192,7 +245,12 @@ impl<T: Document> DataFile<T> {
         bytes: &[u8],
     ) -> Result<(), String> {
         if let Some(parent) = self.path.parent() {
-            fs::create_dir_all(parent).map_err(|e| self.error("无法创建数据目录", e))?;
+            fs::create_dir_all(parent).map_err(|e| {
+                self.error(
+                    crate::locale::tr("无法创建数据目录", "Could not create the data folder."),
+                    e,
+                )
+            })?;
         }
         self.ensure_writable()?;
 
@@ -202,19 +260,41 @@ impl<T: Document> DataFile<T> {
             let target = self
                 .permanent_path(name)
                 .map_err(|e| self.error("永久备份文件名无效", e))?;
-            self.publish_permanent(&target, source)
-                .map_err(|e| self.error("迁移备份失败，原文件未被覆盖", e))?;
+            self.publish_permanent(&target, source).map_err(|e| {
+                self.error(
+                    crate::locale::tr(
+                        "迁移备份失败，原文件未被覆盖",
+                        "Migration backup failed. The original is intact.",
+                    ),
+                    e,
+                )
+            })?;
         }
 
         if daily_backup {
             if let Some(previous) = previous {
                 let backup = self.path.with_extension("json.bak");
-                Self::replace(&backup, previous)
-                    .map_err(|e| self.error("备份失败，本次保存已取消", e))?;
+                Self::replace(&backup, previous).map_err(|e| {
+                    self.error(
+                        crate::locale::tr(
+                            "备份失败，本次保存已取消",
+                            "Backup failed. Save canceled.",
+                        ),
+                        e,
+                    )
+                })?;
             }
         }
 
-        Self::replace(&self.path, bytes).map_err(|e| self.error("保存失败，原文件保持不变", e))
+        Self::replace(&self.path, bytes).map_err(|e| {
+            self.error(
+                crate::locale::tr(
+                    "保存失败，原文件保持不变",
+                    "Save failed. The original is intact.",
+                ),
+                e,
+            )
+        })
     }
 
     // 原文件只读或权限异常时不能靠原子重命名绕过限制。
@@ -225,11 +305,31 @@ impl<T: Document> DataFile<T> {
                     .write(true)
                     .open(&self.path)
                     .map(|_| ())
-                    .map_err(|e| self.error("数据文件无法写入，已停止保存", e))
+                    .map_err(|e| {
+                        self.error(
+                            crate::locale::tr(
+                                "数据文件无法写入，已停止保存",
+                                "Cannot write to the data file. Save stopped.",
+                            ),
+                            e,
+                        )
+                    })
             }
-            Ok(_) => Err(self.error("数据文件只读或不是普通文件，已停止写入", "权限不足")),
+            Ok(_) => Err(self.error(
+                crate::locale::tr(
+                    "数据文件只读或不是普通文件，已停止写入",
+                    "Read-only or invalid data file. Writes stopped.",
+                ),
+                crate::locale::tr("权限不足", "Permission denied."),
+            )),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
-            Err(error) => Err(self.error("无法检查数据文件权限", error)),
+            Err(error) => Err(self.error(
+                crate::locale::tr(
+                    "无法检查数据文件权限",
+                    "Cannot check data file permissions.",
+                ),
+                error,
+            )),
         }
     }
 

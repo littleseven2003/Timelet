@@ -45,6 +45,7 @@ export default {
     editEntry: '编辑',
     detailTarget: '目标',
     detailStart: '起始',
+    dayLabel: '天',
     daysLeft: '还有 {days} 天',
     today: '就是今天',
     expired: '已过去 {days} 天',
@@ -449,6 +450,7 @@ export default {
     },
     groupGeneral: '通用',
     groupAppearance: '外观',
+    language: '界面语言',
     theme: '外观主题',
     themeDesc: '跟随系统，或固定为浅色 / 深色',
     launchAtLogin: '开机自启',
@@ -471,6 +473,7 @@ export default {
     },
   },
   common: {
+    settingsUnavailable: '请先成功读取设置后再保存',
     loading: '正在读取…',
     loadError: '读取失败，已保留原文件',
     saving: '正在保存…',

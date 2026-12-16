@@ -102,7 +102,7 @@ const arcValueParts = computed(() => {
           ><span>{{ arcValueParts.primary }}</span
           ><small v-if="arcValueParts.secondary">{{ arcValueParts.secondary }}</small></template
         ><template v-else
-          >{{ progress.days }}<small>{{ t('config.unit.day') }}</small></template
+          >{{ progress.days }}<small>{{ t('panel.dayLabel', progress.days) }}</small></template
         >
       </div>
       <span class="arc__start">{{ progress.start.slice(5).replace('-', '.') }}</span>

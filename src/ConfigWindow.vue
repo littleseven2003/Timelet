@@ -716,7 +716,7 @@ onBeforeUnmount(() => {
         <img :src="appIcon" alt="" />
         <div>
           <strong>{{ t('app.name') }}</strong
-          ><small>TIMELET</small>
+          ><small v-if="locale === 'zh-CN'">TIMELET</small>
         </div>
       </div>
       <nav
@@ -1189,7 +1189,15 @@ onBeforeUnmount(() => {
   color: var(--ts-text-2);
   margin-top: 4px;
 }
+.brand strong:lang(en) {
+  letter-spacing: 0.04em;
+}
+.nav-item:lang(en) {
+  gap: 5px;
+  padding-inline: 5px;
+}
 nav {
+  grid-template-columns: minmax(0, 1fr);
   display: grid;
   gap: 5px;
 }
@@ -1469,6 +1477,13 @@ nav {
   }
 }
 @media (max-width: 480px) {
+  .nav-item:lang(en) svg {
+    display: none;
+  }
+  .brand strong:lang(en) {
+    font-size: 13px;
+    letter-spacing: normal;
+  }
   .workspace {
     grid-template-columns: 94px minmax(0, 1fr);
   }
