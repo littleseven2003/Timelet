@@ -792,12 +792,35 @@ async fn install_inner(
             )
         ));
     }
-    let (staged, result) = tauri::async_runtime::spawn_blocking(move || {
+    // Windows 安装器可能直接结束当前进程，macOS restart 会沿用 --autostart。
+    let marker = match app
+        .path()
+        .app_data_dir()
+        .and_then(|dir| Ok(crate::mark_update_restart(&dir)?))
+    {
+        Ok(marker) => marker,
+        Err(error) => {
+            state.stage(epoch, staged)?;
+            return Err(format!(
+                "{} {error}",
+                crate::locale::tr(
+                    "写入更新重启标记失败：",
+                    "Failed to save update restart flag:"
+                )
+            ));
+        }
+    };
+    let installation = tauri::async_runtime::spawn_blocking(move || {
         let result = update.install(&staged.bytes);
         (staged, result)
     })
-    .await
-    .map_err(|error| {
+    .await;
+    if !matches!(installation, Ok((_, Ok(())))) {
+        if let Err(error) = std::fs::remove_file(marker) {
+            eprintln!("清理更新重启标记失败：{error}");
+        }
+    }
+    let (staged, result) = installation.map_err(|error| {
         format!(
             "{} {error}",
             crate::locale::tr("安装任务失败：", "Installation task failed:")
