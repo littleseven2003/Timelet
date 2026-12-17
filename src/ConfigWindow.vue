@@ -34,7 +34,6 @@ import { shouldAnnounceUpdate } from './utils/updater';
 import IslandAtmosphere from './components/IslandAtmosphere.vue';
 import FeaturedEntry from './components/FeaturedEntry.vue';
 import EntryRow from './components/EntryRow.vue';
-import ReminderPause from './components/ReminderPause.vue';
 import ConfirmDialog from './components/ConfirmDialog.vue';
 import FeedbackToast from './components/FeedbackToast.vue';
 import EntryTypeSymbol from './components/EntryTypeSymbol.vue';
@@ -845,22 +844,16 @@ onBeforeUnmount(() => {
             {{ t(`config.nav.${nav}`) }}
           </h1>
         </div>
-        <div v-if="isList" class="header-actions">
-          <ReminderPause
-            v-if="nav === 'now' || nav === 'reminder'"
-            :now="now"
-            :has-reminders="active.some((entry) => !!entry.notification)"
-          />
-          <button
-            class="btn btn--primary"
-            data-create
-            type="button"
-            :disabled="busy || !loaded || !!error"
-            @click="beginEdit()"
-          >
-            <InterfaceSymbol name="plus" />{{ t('config.addEntry') }}
-          </button>
-        </div>
+        <button
+          v-if="isList"
+          class="btn btn--primary"
+          data-create
+          type="button"
+          :disabled="busy || !loaded || !!error"
+          @click="beginEdit()"
+        >
+          <InterfaceSymbol name="plus" />{{ t('config.addEntry') }}
+        </button>
       </header>
       <div v-if="!editing && isList && !orderDraft" class="list-toolbar">
         <label class="search"
@@ -1280,13 +1273,8 @@ nav {
   color: var(--ts-text-2);
 }
 .page-header .btn {
+  margin-inline-start: auto;
   font-size: 12px;
-}
-.header-actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 7px;
 }
 .list-toolbar {
   display: flex;
@@ -1471,12 +1459,6 @@ nav {
   }
   .page-header {
     flex-wrap: wrap;
-  }
-  .header-actions :deep(.pause-options) {
-    inset-inline: 0 auto;
-    width: max-content;
-    max-width: 185px;
-    white-space: normal;
   }
 }
 @media (max-width: 480px) {

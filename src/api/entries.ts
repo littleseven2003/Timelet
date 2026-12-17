@@ -57,7 +57,6 @@ export const requestReminderPermission = () => invoke<boolean>('reminder_request
 export const openReminderSettings = () => invoke<void>('reminder_open_settings');
 
 export type SnoozeMinutes = 5 | 10 | 30;
-export type PauseDuration = 15 | 60 | 'tomorrow';
 
 interface OccurrenceTarget {
   entryId: string;
@@ -76,7 +75,3 @@ export const snoozeReminder = (
   minutes: SnoozeMinutes,
   mutationId?: string,
 ) => invoke<boolean>('reminder_snooze', { ...target, minutes, mutationId });
-export const pauseReminders = (until: string, mutationId?: string) =>
-  invoke<boolean>('reminder_pause', { until, mutationId });
-export const resumeReminders = (mutationId?: string) =>
-  invoke<boolean>('reminder_resume', { mutationId });

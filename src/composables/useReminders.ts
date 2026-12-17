@@ -4,13 +4,10 @@ import {
   getReminderPermission,
   getReminderSnapshot,
   openReminderSettings,
-  pauseReminders,
   requestReminderPermission,
-  resumeReminders,
   retryReminder,
   revokeReminder,
   snoozeReminder,
-  type PauseDuration,
   type SnoozeMinutes,
 } from '../api/entries';
 import type { Entry, Occurrence, ReminderPermission, ReminderSnapshot } from '../types/entry';
@@ -213,17 +210,6 @@ function target(entry: Entry, occurrence: Occurrence) {
   return { entryId: entry.id, occurrenceId: occurrence.id, expectedUpdatedAt: entry.updatedAt };
 }
 
-function pause(duration: PauseDuration) {
-  const until = new Date();
-  if (duration === 'tomorrow') {
-    until.setDate(until.getDate() + 1);
-    until.setHours(9, 0, 0, 0);
-  } else {
-    until.setTime(until.getTime() + duration * 60_000);
-  }
-  return mutate((id) => pauseReminders(until.toISOString(), id));
-}
-
 export function useReminders() {
   onMounted(() => {
     if (users++ !== 0) return;
@@ -272,7 +258,5 @@ export function useReminders() {
       mutate((id) => snoozeReminder(target(entry, occurrence), minutes, id)),
     retry: (entry: Entry, occurrence: Occurrence) =>
       mutate((id) => retryReminder(target(entry, occurrence), id)),
-    pause,
-    resume: () => mutate(resumeReminders),
   };
 }
