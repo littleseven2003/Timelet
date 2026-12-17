@@ -167,6 +167,39 @@ fn open_main_with(app: &AppHandle, action: Option<EntryAction>) {
     open_main_now(app, action);
 }
 
+pub fn open_main_on_launch(app: &AppHandle) {
+    if app.get_webview_window("config").is_some() {
+        return;
+    }
+    open_main(app, None);
+
+    // macOS 切换到 Accessory 后，系统仍可能在首帧移走焦点。仅补一次激活，
+    // 不重新打开用户已关闭、隐藏或最小化的窗口。
+    #[cfg(target_os = "macos")]
+    if let Some(window) = app.get_webview_window("config") {
+        tauri::async_runtime::spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+            if window.is_visible().unwrap_or(false)
+                && !window.is_minimized().unwrap_or(true)
+                && !window.is_focused().unwrap_or(true)
+            {
+                let _ = window.set_focus();
+            }
+        });
+    }
+}
+
+fn show_and_focus(window: &WebviewWindow) {
+    #[cfg(target_os = "macos")]
+    if let Err(error) = window.app_handle().show() {
+        eprintln!("取消隐藏应用失败：{error}");
+    }
+    // macOS 上 set_focus 只会在窗口可见时置前窗口并激活应用。
+    if let Err(error) = window.show().and_then(|()| window.set_focus()) {
+        eprintln!("显示主界面失败：{error}");
+    }
+}
+
 fn open_main_now(app: &AppHandle, action: Option<EntryAction>) {
     use tauri::Emitter;
 
@@ -174,8 +207,7 @@ fn open_main_now(app: &AppHandle, action: Option<EntryAction>) {
     *pending.0.lock().unwrap() = Some(action.unwrap_or(EntryAction::List));
     if let Some(window) = app.get_webview_window("config") {
         let _ = window.unminimize();
-        let _ = window.show();
-        let _ = window.set_focus();
+        show_and_focus(&window);
         let _ = app.emit("open-entry-action", ());
         return;
     }
@@ -221,8 +253,7 @@ fn open_main_now(app: &AppHandle, action: Option<EntryAction>) {
                 }
             }
             watch_config(app, &window);
-            let _ = window.show();
-            let _ = window.set_focus();
+            show_and_focus(&window);
         }
         Err(err) => eprintln!("打开主界面失败: {err}"),
     }
