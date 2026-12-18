@@ -53,7 +53,6 @@ async function openSource() {
       tabindex="-1"
       aria-labelledby="updates-heading"
     >
-      <h2 id="updates-heading" class="about__heading">{{ t('about.updatesHeading') }}</h2>
       <UpdateSection />
     </section>
 
@@ -143,7 +142,6 @@ async function openSource() {
 
 #updates {
   scroll-margin-top: 14px;
-  border-radius: 8px;
 }
 #updates:focus {
   outline: none;

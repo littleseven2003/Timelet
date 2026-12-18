@@ -4,7 +4,6 @@ import {
   checkForUpdates,
   downloadUpdate,
   installUpdate,
-  type MirrorInfo,
   type UpdateCheckResult,
   type UpdateInfo,
 } from '../api/updater';
@@ -18,7 +17,6 @@ export interface DownloadState {
 // 避免重复请求，也避免两处显示不同版本。
 const result = ref<UpdateCheckResult | null>(null);
 const currentVersion = ref<string | null>(null);
-const mirror = ref<MirrorInfo | null>(null);
 const update = ref<UpdateInfo | null>(null);
 const hasChecked = ref(false);
 const checking = ref(false);
@@ -39,7 +37,6 @@ let downloadGeneration = 0;
 export interface UpdaterState {
   result: Ref<UpdateCheckResult | null>;
   currentVersion: Ref<string | null>;
-  mirror: Ref<MirrorInfo | null>;
   update: Ref<UpdateInfo | null>;
   hasChecked: Ref<boolean>;
   checking: Ref<boolean>;
@@ -76,7 +73,6 @@ async function check(automatic = false): Promise<UpdateCheckResult | null> {
     const changed = update.value?.version !== next.update?.version;
     result.value = next;
     currentVersion.value = next.currentVersion;
-    mirror.value = next.mirror;
     update.value = next.update;
     hasChecked.value = true;
     if (!automatic || changed) {
@@ -144,7 +140,6 @@ function reset() {
   checkGeneration++;
   downloadGeneration++;
   result.value = null;
-  mirror.value = null;
   update.value = null;
   hasChecked.value = false;
   checking.value = false;
@@ -162,7 +157,6 @@ export function useUpdater(): UpdaterState {
   return {
     result,
     currentVersion,
-    mirror,
     update,
     hasChecked,
     checking,

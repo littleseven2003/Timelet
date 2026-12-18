@@ -28,6 +28,15 @@ test('locale keys and interpolation parameters match', () => {
   assert.deepEqual(signature(en.default), signature(zh.default));
 });
 
+test('update status labels leave version numbers to the about header and release card', () => {
+  for (const locale of [zh, en]) {
+    const updates = locale.default.settings.updates;
+    for (const key of ['upToDate', 'available', 'ignored']) {
+      assert.doesNotMatch(updates[key], /\{version\}/);
+    }
+  }
+});
+
 test('startup, local saves and remote settings sync update messages and document language', async () => {
   globalThis.document = { documentElement: { dataset: {} } };
   const translations = load('../i18n.ts', { './locales/zh-CN': zh, './locales/en-US': en });
