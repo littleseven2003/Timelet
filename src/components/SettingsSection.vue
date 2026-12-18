@@ -1,12 +1,12 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { disable, enable, isEnabled } from '@tauri-apps/plugin-autostart';
 import { useSettings } from '../composables/useSettings';
 import { useEntries } from '../composables/useEntries';
 import { selectableTrayEntries, specificTrayDisplay } from '../utils/trayDisplay';
 import { useReminders } from '../composables/useReminders';
-import type { AppSettings, Language, ThemeMode } from '../api/settings';
+import type { AppSettings, Language, ThemeMode, UpdateChannel } from '../api/settings';
 import {
   cancelBackupPreview,
   exportBackup,
@@ -18,29 +18,9 @@ import { importCounts, readBackup, type ImportPreview, type ImportStrategy } fro
 import FeedbackToast from './FeedbackToast.vue';
 import SegmentedControl from './SegmentedControl.vue';
 import ToggleSwitch from './ToggleSwitch.vue';
-import UpdateSection from './UpdateSection.vue';
+import { useUpdater } from '../composables/useUpdater';
 
-const props = defineProps<{ focusUpdates?: number }>();
-const emit = defineEmits<{ focusedUpdates: [] }>();
-const updatesAnchor = ref<HTMLElement>();
-let focusedUpdates = 0;
-
-function focusUpdatesSection() {
-  const token = props.focusUpdates ?? 0;
-  if (!token || token === focusedUpdates) return;
-  focusedUpdates = token;
-  void nextTick(() => {
-    const anchor = updatesAnchor.value;
-    if (!anchor) return;
-    anchor.scrollIntoView({ block: 'start', behavior: 'smooth' });
-    anchor.focus({ preventScroll: true });
-    emit('focusedUpdates');
-  });
-}
-
-onMounted(focusUpdatesSection);
-watch(() => props.focusUpdates, focusUpdatesSection);
-
+const { checking, downloading, installing, reset } = useUpdater();
 const { t } = useI18n();
 const iconPlatform = /Mac/i.test(navigator.platform) ? 'mac' : 'windows';
 const { settings, loaded, busy, error, persist, retry } = useSettings();
@@ -102,6 +82,12 @@ const backupBusy = ref(false);
 const disabled = computed(
   () => !loaded.value || busy.value || !!error.value || launchBusy.value || backupBusy.value,
 );
+const channelOptions = computed(() =>
+  (['stable', 'beta'] as const).map((value) => ({
+    value,
+    label: t(`settings.updates.channels.${value}`),
+  })),
+);
 const languages = computed(() => [
   { value: 'system', label: t('settings.themes.system') },
   { value: 'zh-CN', label: '简体中文' },
@@ -131,6 +117,7 @@ async function save(patch: Partial<AppSettings>) {
   message.value = '';
   try {
     await persist(patch);
+    if ('updateChannel' in patch) reset();
     message.value = t('common.saved');
   } catch (cause) {
     actionError.value = String(cause);
@@ -379,16 +366,32 @@ function confirmImport() {
         />
       </div>
     </fieldset>
-    <div
-      id="updates"
-      ref="updatesAnchor"
-      class="settings-anchor"
-      role="region"
-      tabindex="-1"
-      :aria-label="t('settings.updates.group')"
-    >
-      <UpdateSection />
-    </div>
+    <fieldset :disabled="disabled || checking || downloading || installing">
+      <legend>{{ t('settings.updates.group') }}</legend>
+      <label class="settings-row">
+        <span>
+          <strong>{{ t('settings.updates.autoCheck') }}</strong>
+          <small>{{ t('settings.updates.autoCheckDesc') }}</small>
+        </span>
+        <ToggleSwitch
+          :model-value="settings.autoCheckUpdates"
+          @update:model-value="save({ autoCheckUpdates: $event })"
+        />
+      </label>
+
+      <div class="settings-row">
+        <span>
+          <strong id="update-channel-label">{{ t('settings.updates.channel') }}</strong>
+          <small>{{ t('settings.updates.channelDesc') }}</small>
+        </span>
+        <SegmentedControl
+          :model-value="settings.updateChannel"
+          :options="channelOptions"
+          aria-labelledby="update-channel-label"
+          @update:model-value="save({ updateChannel: $event as UpdateChannel })"
+        />
+      </div>
+    </fieldset>
     <fieldset :disabled="backupBusy || busy || launchBusy">
       <legend>{{ t('settings.backup.group') }}</legend>
       <div class="settings-row">
@@ -522,17 +525,6 @@ function confirmImport() {
   max-width: var(--ts-content-width);
   display: grid;
   gap: 22px;
-}
-.settings-anchor {
-  scroll-margin-top: 14px;
-  border-radius: 8px;
-}
-.settings-anchor:focus {
-  outline: none;
-}
-.settings-anchor:focus-visible {
-  outline: 2px solid var(--ts-blue);
-  outline-offset: 5px;
 }
 fieldset {
   border: 0;

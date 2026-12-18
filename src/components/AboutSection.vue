@@ -1,22 +1,26 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue';
+import { nextTick, onMounted, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { openUrl } from '@tauri-apps/plugin-opener';
 import appIcon from '../assets/app-icon.png';
 import { version } from '../../package.json';
-import { useSettings } from '../composables/useSettings';
+import UpdateSection from './UpdateSection.vue';
 import { useUpdater } from '../composables/useUpdater';
-import { isUpdateIgnored } from '../utils/updater';
 
-const emit = defineEmits<{ openUpdates: [] }>();
 const { t } = useI18n();
-const { settings } = useSettings();
-const { currentVersion, update } = useUpdater();
-const updateVersion = computed(() =>
-  isUpdateIgnored(update.value, settings.value.ignoredUpdateVersion)
-    ? undefined
-    : update.value?.version,
-);
+const { currentVersion } = useUpdater();
+const props = defineProps<{ focusUpdates?: number }>();
+const emit = defineEmits<{ focusedUpdates: [] }>();
+const updatesAnchor = ref<HTMLElement>();
+
+onMounted(async () => {
+  if (!props.focusUpdates) return;
+  await nextTick();
+  updatesAnchor.value?.scrollIntoView({ block: 'start' });
+  updatesAnchor.value?.focus({ preventScroll: true });
+  emit('focusedUpdates');
+});
+
 const sourceUrl = 'https://github.com/littleseven2003/Timelet';
 const sourceError = ref(false);
 const guide = ['entries', 'schedule', 'organize', 'display', 'backup', 'notifications'] as const;
@@ -42,24 +46,22 @@ async function openSource() {
     </div>
 
     <p>{{ t('about.intro') }}</p>
+    <section
+      id="updates"
+      ref="updatesAnchor"
+      class="about__block"
+      tabindex="-1"
+      aria-labelledby="updates-heading"
+    >
+      <h2 id="updates-heading" class="about__heading">{{ t('about.updatesHeading') }}</h2>
+      <UpdateSection />
+    </section>
 
     <div class="about__block">
       <h2 class="about__heading">{{ t('about.guide') }}</h2>
       <ul class="about__guide">
         <li v-for="topic in guide" :key="topic">{{ t(`about.${topic}`) }}</li>
       </ul>
-    </div>
-
-    <div class="about__block">
-      <h2 class="about__heading">{{ t('about.updatesHeading') }}</h2>
-      <p>{{ t('about.updatesBody') }}</p>
-      <button class="btn about__action" type="button" @click="emit('openUpdates')">
-        {{
-          updateVersion
-            ? t('about.updateAvailable', { version: updateVersion })
-            : t('about.openUpdates')
-        }}
-      </button>
     </div>
 
     <div class="about__block">
@@ -139,8 +141,15 @@ async function openSource() {
   font-size: 13px;
 }
 
-.about__action {
-  align-self: flex-start;
-  margin-top: 10px;
+#updates {
+  scroll-margin-top: 14px;
+  border-radius: 8px;
+}
+#updates:focus {
+  outline: none;
+}
+#updates:focus-visible {
+  outline: 2px solid var(--ts-blue);
+  outline-offset: 5px;
 }
 </style>

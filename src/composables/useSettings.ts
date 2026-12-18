@@ -19,7 +19,6 @@ const settings = ref<AppSettings>({
   trayDisplay: { mode: 'icon' },
   updateChannel: 'stable',
   autoCheckUpdates: true,
-  updateMirrorMode: 'auto',
   ignoredUpdateVersion: null,
 });
 const loaded = ref(false);
