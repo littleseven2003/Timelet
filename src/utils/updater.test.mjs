@@ -11,15 +11,24 @@ const u = await import(`data:text/javascript,${encodeURIComponent(outputText)}`)
 
 const update = { version: '0.2.0', prerelease: false };
 
-test('update source falls back to automatic for missing or unknown values', () => {
-  const modes = ['auto', 'github', 'ghfast', 'gh-proxy', 'gh-proxy-org', 'gh-proxy-hk'];
-  assert.deepEqual(u.updateMirrorModes, modes);
-  for (const mode of modes) assert.equal(u.normalizeMirrorMode(mode), mode);
-  assert.equal(u.normalizeMirrorMode(' GH-PROXY-HK '), 'gh-proxy-hk');
-  assert.equal(u.normalizeMirrorMode('https://gh-proxy.org/'), 'auto');
-  assert.equal(u.normalizeMirrorMode('mirror.ghproxy.com'), 'auto');
-  assert.equal(u.normalizeMirrorMode('mirror-ghproxy'), 'auto');
-  assert.equal(u.normalizeMirrorMode(undefined), 'auto');
+test('release notes follow the UI language and preserve list order', () => {
+  const notes =
+    'v2\r\n## English\r\n- Better search\r\n- Faster startup\r\n## 中文\r\n* 改进搜索\r\n* 加快启动';
+  assert.deepEqual(u.releaseNotes(notes, 'zh-CN'), ['改进搜索', '加快启动']);
+  assert.deepEqual(u.releaseNotes(notes, 'en-US'), ['Better search', 'Faster startup']);
+});
+
+test('missing or empty translation falls back to available notes', () => {
+  assert.deepEqual(u.releaseNotes('## 中文\n\n## English\n- Fix', 'zh-CN'), ['Fix']);
+  assert.deepEqual(u.releaseNotes('## 中文\n改进', 'en-US'), ['改进']);
+  assert.deepEqual(u.releaseNotes(null, 'en-US'), []);
+  assert.deepEqual(u.releaseNotes('One\n\nTwo', 'en-US'), ['One', 'Two']);
+});
+
+test('generated PR notes drop metadata, contributor credits and comparison links', () => {
+  const body =
+    "## What's Changed\n* fix(ui): 修复布局 by @dev-1 in https://github.com/org/app/pull/3\n* More options by @dev in https://github.com/org/app/pull/4\n## New Contributors\n* @dev made their first contribution in https://github.com/org/app/pull/4\n**Full Changelog**: https://github.com/org/app/compare/a...b";
+  assert.deepEqual(u.releaseNotes(body, 'zh-CN'), ['修复布局', 'More options']);
 });
 
 test('ignored versions stay quiet until a different version appears', () => {

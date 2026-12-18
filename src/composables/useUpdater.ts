@@ -14,7 +14,7 @@ export interface DownloadState {
   totalBytes: number;
 }
 
-// 更新状态在窗口内共享：启动静默检查与设置页共用同一份结果，
+// 更新状态在窗口内共享：启动静默检查与关于页共用同一份结果，
 // 避免重复请求，也避免两处显示不同版本。
 const result = ref<UpdateCheckResult | null>(null);
 const currentVersion = ref<string | null>(null);
@@ -139,7 +139,7 @@ async function install(): Promise<void> {
   }
 }
 
-/** 通道 / 更新源变化后丢弃旧结果，等待用户重新检查 */
+/** 通道变化后丢弃旧结果，等待用户重新检查 */
 function reset() {
   checkGeneration++;
   downloadGeneration++;

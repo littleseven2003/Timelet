@@ -380,7 +380,7 @@ function navigate(key: Nav, keepGroup = true, focusUpdates = false) {
 }
 
 const startupUpdate = computed(() => {
-  if (!settings.value.autoCheckUpdates || nav.value === 'settings') return null;
+  if (!settings.value.autoCheckUpdates || nav.value === 'about') return null;
   return shouldAnnounceUpdate(
     updater.result.value,
     settings.value.ignoredUpdateVersion,
@@ -400,7 +400,7 @@ function dismissUpdate() {
 }
 
 function openUpdates() {
-  navigate('settings', true, true);
+  navigate('about', true, true);
 }
 
 let pendingCheck = false;
@@ -1102,12 +1102,8 @@ onBeforeUnmount(() => {
           </ul>
         </template>
         <template v-else>
-          <SettingsSection
-            v-if="nav === 'settings'"
-            :focus-updates="updatesFocus"
-            @focused-updates="updatesFocus = 0"
-          />
-          <AboutSection v-else @open-updates="openUpdates" />
+          <SettingsSection v-if="nav === 'settings'" />
+          <AboutSection v-else :focus-updates="updatesFocus" @focused-updates="updatesFocus = 0" />
         </template>
       </div>
     </main>

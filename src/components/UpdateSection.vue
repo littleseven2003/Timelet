@@ -2,20 +2,16 @@
 import { computed, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { version as appVersion } from '../../package.json';
-import type { AppSettings, UpdateChannel } from '../api/settings';
 import { useSettings } from '../composables/useSettings';
 import { useUpdater } from '../composables/useUpdater';
 import {
   formatBytes,
   formatUpdateDate,
   isUpdateIgnored,
-  normalizeMirrorMode,
-  updateMirrorModes,
+  releaseNotes,
+  sourceNames,
   updateProgressPercent,
 } from '../utils/updater';
-import SegmentedControl from './SegmentedControl.vue';
-import ToggleSwitch from './ToggleSwitch.vue';
-
 const { t, locale } = useI18n();
 const { settings, loaded, busy, error, persist } = useSettings();
 const {
@@ -35,7 +31,6 @@ const {
   check,
   download,
   install,
-  reset,
 } = useUpdater();
 
 const preferenceError = ref('');
@@ -43,23 +38,9 @@ const preferenceNotice = ref('');
 
 const settingsLocked = computed(() => !loaded.value || busy.value || !!error.value);
 const updateBusy = computed(() => checking.value || downloading.value || installing.value);
-const preferencesDisabled = computed(() => settingsLocked.value || updateBusy.value);
 const checkDisabled = computed(() => settingsLocked.value || updateBusy.value);
 const downloadDisabled = computed(() => updateBusy.value || !update.value);
-const installDisabled = computed(() => downloading.value || installing.value);
-
-const channelOptions = computed(() =>
-  (['stable', 'beta'] as const).map((value) => ({
-    value,
-    label: t(`settings.updates.channels.${value}`),
-  })),
-);
-const mirrorOptions = computed(() =>
-  updateMirrorModes.map((value) => ({
-    value,
-    label: t(`settings.updates.mirrors.${value}`),
-  })),
-);
+const installDisabled = computed(() => updateBusy.value);
 
 const installedVersion = computed(() => currentVersion.value ?? appVersion);
 const ignored = computed(() => isUpdateIgnored(update.value, settings.value.ignoredUpdateVersion));
@@ -67,7 +48,7 @@ const staged = computed(
   () => !!update.value && !!stagedVersion.value && stagedVersion.value === update.value.version,
 );
 const percent = computed(() => updateProgressPercent(progress.value));
-const notes = computed(() => update.value?.notes?.trim() || '');
+const notes = computed(() => releaseNotes(update.value?.notes, locale.value));
 const publishedAt = computed(() => formatUpdateDate(update.value?.pubDate, locale.value));
 const progressLabel = computed(() => {
   const current = progress.value;
@@ -82,9 +63,7 @@ const progressLabel = computed(() => {
 });
 const sourceName = computed(() => {
   const id = mirror.value?.id;
-  if (!id) return t('settings.updates.mirrors.github');
-  const known = updateMirrorModes.find((mode) => mode === id);
-  return known ? t(`settings.updates.mirrors.${known}`) : id;
+  return id ? (sourceNames[id] ?? id) : 'GitHub';
 });
 const sourceLatency = computed(() => {
   const latency = mirror.value?.latencyMs;
@@ -93,49 +72,21 @@ const sourceLatency = computed(() => {
     : '';
 });
 
-async function savePreference(patch: Partial<AppSettings>, notice = '') {
-  if (preferencesDisabled.value) return;
+async function toggleIgnored() {
+  if (checkDisabled.value || !update.value) return;
+  const version = update.value.version;
+  const skip = !ignored.value;
   preferenceError.value = '';
   preferenceNotice.value = '';
-  const resetsResult = 'updateChannel' in patch || 'updateMirrorMode' in patch;
   try {
-    await persist(patch);
-    if (resetsResult) {
-      reset();
-      preferenceNotice.value = t('settings.updates.recheckNeeded');
-    } else if (notice) {
-      preferenceNotice.value = notice;
-    }
+    await persist({ ignoredUpdateVersion: skip ? version : null });
+    preferenceNotice.value = t(
+      skip ? 'settings.updates.ignoredSaved' : 'settings.updates.unignored',
+      { version },
+    );
   } catch (cause) {
-    preferenceError.value = `${t('settings.updates.settingsError')} ${String(cause)}`;
+    preferenceError.value = String(cause);
   }
-}
-
-function changeChannel(channel: string) {
-  void savePreference({ updateChannel: channel as UpdateChannel });
-}
-
-function changeMirror(mode: string) {
-  if (mode === normalizeMirrorMode(settings.value.updateMirrorMode)) return;
-  void savePreference({ updateMirrorMode: normalizeMirrorMode(mode) });
-}
-
-function ignoreVersion() {
-  const next = update.value;
-  if (!next) return;
-  void savePreference(
-    { ignoredUpdateVersion: next.version },
-    t('settings.updates.ignoredSaved', { version: next.version }),
-  );
-}
-
-function unignoreVersion() {
-  const next = update.value;
-  if (!next) return;
-  void savePreference(
-    { ignoredUpdateVersion: null },
-    t('settings.updates.unignored', { version: next.version }),
-  );
 }
 
 async function checkNow() {
@@ -146,9 +97,7 @@ async function checkNow() {
 </script>
 
 <template>
-  <fieldset class="updates">
-    <legend>{{ t('settings.updates.group') }}</legend>
-
+  <div class="updates">
     <div class="settings-row">
       <span>
         <strong>{{ t('settings.updates.currentVersion') }}</strong>
@@ -161,54 +110,13 @@ async function checkNow() {
       </span>
     </div>
 
-    <div class="settings-row">
-      <span>
-        <strong id="update-channel-label">{{ t('settings.updates.channel') }}</strong>
-        <small>{{ t('settings.updates.channelDesc') }}</small>
-      </span>
-      <SegmentedControl
-        :model-value="settings.updateChannel"
-        :options="channelOptions"
-        :disabled="preferencesDisabled"
-        aria-labelledby="update-channel-label"
-        @update:model-value="changeChannel"
-      />
-    </div>
-
-    <div class="settings-row">
-      <span>
-        <strong>{{ t('settings.updates.autoCheck') }}</strong>
-        <small>{{ t('settings.updates.autoCheckDesc') }}</small>
-      </span>
-      <ToggleSwitch
-        :model-value="settings.autoCheckUpdates"
-        :disabled="preferencesDisabled"
-        @update:model-value="savePreference({ autoCheckUpdates: $event })"
-      />
-    </div>
-
-    <div class="settings-row">
-      <span>
-        <strong id="update-mirror-label">{{ t('settings.updates.mirror') }}</strong>
-        <small>{{ t('settings.updates.mirrorDesc') }}</small>
-      </span>
-      <SegmentedControl
-        class="updates__mirror"
-        :model-value="normalizeMirrorMode(settings.updateMirrorMode)"
-        :options="mirrorOptions"
-        :disabled="preferencesDisabled"
-        aria-labelledby="update-mirror-label"
-        @update:model-value="changeMirror"
-      />
-    </div>
-
     <p v-if="mirror" class="update-card__source">
       {{ t('settings.updates.source', { name: sourceName })
       }}<template v-if="sourceLatency"> · {{ sourceLatency }}</template>
     </p>
 
     <p v-if="preferenceError" class="error-notice update-message" role="alert">
-      {{ preferenceError }}
+      {{ t('settings.updates.settingsError') }} {{ preferenceError }}
     </p>
     <p v-else-if="preferenceNotice" class="update-message" role="status">
       {{ preferenceNotice }}
@@ -239,9 +147,11 @@ async function checkNow() {
         {{ t('settings.updates.ignored', { version: update.version }) }}
       </p>
 
-      <div v-if="notes" class="update-notes">
+      <div v-if="notes.length" class="update-notes">
         <strong>{{ t('settings.updates.notes') }}</strong>
-        <p>{{ notes }}</p>
+        <ul>
+          <li v-for="(note, index) in notes" :key="index">{{ note }}</li>
+        </ul>
       </div>
 
       <div v-if="progress && !ignored" class="update-progress">
@@ -283,12 +193,7 @@ async function checkNow() {
 
       <div class="update-actions">
         <template v-if="ignored">
-          <button
-            class="btn"
-            type="button"
-            :disabled="preferencesDisabled"
-            @click="unignoreVersion"
-          >
+          <button class="btn" type="button" :disabled="checkDisabled" @click="toggleIgnored">
             {{ t('settings.updates.unignore') }}
           </button>
         </template>
@@ -311,13 +216,10 @@ async function checkNow() {
           >
             {{ downloading ? t('settings.updates.downloading') : t('settings.updates.download') }}
           </button>
-          <button class="btn" type="button" :disabled="preferencesDisabled" @click="ignoreVersion">
+          <button class="btn" type="button" :disabled="checkDisabled" @click="toggleIgnored">
             {{ t('settings.updates.ignore') }}
           </button>
         </template>
-        <button class="btn btn--quiet" type="button" :disabled="checkDisabled" @click="checkNow">
-          {{ t('settings.updates.checkAgain') }}
-        </button>
       </div>
       <small v-if="staged && !ignored && !installed" class="update-hint">
         {{ t('settings.updates.installHint') }}
@@ -334,7 +236,7 @@ async function checkNow() {
     <p v-else-if="!checking && !checkError" class="update-status">
       {{ t('settings.updates.idle') }}
     </p>
-  </fieldset>
+  </div>
 </template>
 
 <style scoped>
@@ -344,19 +246,13 @@ async function checkNow() {
   min-width: 0;
   margin: 0;
 }
-legend {
-  color: var(--ts-text-2);
-  font-size: 11px;
-  margin-bottom: 4px;
-  padding: 0;
-}
 .settings-row {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 14px;
-  padding: 18px 0;
+  padding: 6px 0 12px;
   border-bottom: 1px solid var(--ts-line);
 }
 .settings-row > span {
@@ -385,24 +281,6 @@ legend {
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   font-size: 12px;
   color: var(--ts-text-2);
-}
-.updates__mirror {
-  flex: 1 0 100%;
-  flex-wrap: wrap;
-  gap: 6px;
-  padding: 0;
-  background: transparent;
-}
-.updates__mirror :deep(.seg__item) {
-  flex: 0 0 auto;
-  border-radius: 999px;
-  padding: 6px 10px;
-  font-size: 12px;
-  background: var(--ts-rail);
-}
-.updates__mirror :deep(.seg__item--active) {
-  color: var(--ts-on-button);
-  background: var(--ts-button);
 }
 .update-message {
   margin: 12px 0 0;
@@ -462,6 +340,7 @@ legend {
   margin-inline-start: auto;
 }
 .update-card__source {
+  margin-top: 8px;
   overflow-wrap: anywhere;
 }
 .update-ignored,
@@ -488,7 +367,8 @@ legend {
   font-weight: 600;
   margin-bottom: 4px;
 }
-.update-notes p {
+.update-notes ul {
+  padding-inline-start: 1.4em;
   margin: 0;
   max-height: 170px;
   overflow: auto;
@@ -535,9 +415,6 @@ legend {
   align-items: center;
   gap: 8px;
 }
-.update-actions .btn--quiet {
-  margin-inline-start: auto;
-}
 .update-hint {
   color: var(--ts-text-2);
   font-size: 11px;
@@ -546,11 +423,7 @@ legend {
 @media (max-width: 480px) {
   .settings-row {
     gap: 10px;
-    padding: 15px 0;
-  }
-  .updates__mirror :deep(.seg__item) {
-    flex: 1 0 calc(50% - 3px);
-    padding-inline: 6px;
+    padding: 6px 0 12px;
   }
   .updates__version {
     justify-content: flex-start;
@@ -564,9 +437,6 @@ legend {
   }
   .update-actions .btn {
     flex: 1 1 auto;
-  }
-  .update-actions .btn--quiet {
-    margin-inline-start: 0;
   }
 }
 </style>

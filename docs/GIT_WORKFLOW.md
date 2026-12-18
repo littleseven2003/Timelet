@@ -129,3 +129,21 @@ Milestone 表示工作进度，例如 M4 或 P2-A 完成后可以继续沿用 `0
 2. 对 `main` 上拟标记的精确 SHA 完成构建、功能及安装验收。macOS 按发布范围验证应用启动、许可、签名/公证与升级；发布 Windows 时验收对应 NSIS 安装范围、升级/卸载和签名。核对版本、架构、产物来源及 SHA-256。当前 Actions 产物仅保留 7 天，现有打包命令跳过分发签名，正式产物须符合已确认的分发方式。
 3. 维护者确认远端标签名未占用后，在已验收的 `main` 提交创建注释标签，例如 `git tag -a v0.2.0 <已验收SHA> -m "Timelet v0.2.0"`，并仅推送该标签（`git push origin refs/tags/v0.2.0`）。现有工作流没有 tag 发布触发器。
 4. 在 GitHub 创建对应标签的 Release，上传经核验的安装包与 `SHA256SUMS.txt`，写明变更、已知限制、系统与架构、安装和升级方式。对预发布启用 Pre-release 标记。公开后保留标签与产物的对应关系，修正代码或替换产物需发新版本。
+
+## 双语更新说明
+
+在发布工作流运行前，为目标标签准备 GitHub Release 草稿。在正文中使用以下两个二级标题，每条变更占一行。
+
+```markdown
+## 中文
+
+- 改进搜索结果的排序。
+- 修复深色模式下的文字对比度。
+
+## English
+
+- Improve the order of search results.
+- Fix text contrast in dark mode.
+```
+
+`publish-updater.sh` 读取草稿正文，`release-updater.mjs` 将 `body` 原样写入清单的 `notes`。客户端按界面语言选择对应分段，缺少译文时使用另一段。未准备草稿时，工作流使用 GitHub 自动生成的更新说明。客户端保留变更标题和换行，省略提交类型、作者、PR 链接和完整对比链接。发布后只修改 Release 正文不会同步已上传的清单。

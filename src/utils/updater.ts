@@ -1,18 +1,49 @@
-import type { UpdateMirrorMode } from '../api/settings';
 import type { UpdateCheckResult, UpdateInfo, UpdateProgress } from '../api/updater';
 
-export const updateMirrorModes: UpdateMirrorMode[] = [
-  'auto',
-  'github',
-  'ghfast',
-  'gh-proxy',
-  'gh-proxy-org',
-  'gh-proxy-hk',
-];
+export const sourceNames: Record<string, string> = {
+  github: 'GitHub',
+  'gh-proxy': 'gh-proxy.com',
+  'gh-proxy-org': 'gh-proxy.org',
+  'gh-proxy-hk': 'hk.gh-proxy.org',
+  'gh-proxy-v6': 'v6.gh-proxy.org',
+  'gh-proxy-cdn': 'cdn.gh-proxy.org',
+  'gh-proxy-edgeone': 'edgeone.gh-proxy.org',
+};
 
-export function normalizeMirrorMode(value: string | null | undefined): UpdateMirrorMode {
-  const mode = value?.trim().toLowerCase();
-  return updateMirrorModes.find((id) => id === mode) ?? 'auto';
+/** 双语标题之前的文字只在两种语言均缺失时使用。旧版 GitHub 列表按行清理。 */
+export function releaseNotes(body: string | null | undefined, locale: string): string[] {
+  const sections = { zh: [] as string[], en: [] as string[], common: [] as string[] };
+  let lines = sections.common;
+  for (const raw of (body ?? '').split(/\r?\n/)) {
+    const line = raw.trim();
+    const heading = /^##\s+(中文|English)$/i.exec(line);
+    if (heading) {
+      lines = heading[1] === '中文' ? sections.zh : sections.en;
+      continue;
+    }
+    if (/^##\s+(?:What['’]s Changed|New Contributors)$/i.test(line)) {
+      lines = sections.common;
+      continue;
+    }
+    if (
+      /^(?:\*\*)?Full Changelog(?:\*\*)?:/i.test(line) ||
+      /^[-*] @\S+ made their first contribution in /i.test(line)
+    )
+      continue;
+    const note = line
+      .replace(/^(?:[-*+]|\d+\.|#{1,6})\s+/, '')
+      .replace(/\s+by @[\w-]+ in https:\/\/github\.com\/[^/]+\/[^/]+\/pull\/\d+$/i, '')
+      .replace(
+        /^(?:feat|fix|docs|refactor|chore|build|ci|test|style|perf)(?:\([^)]+\))?!?:\s+/i,
+        '',
+      )
+      .trim();
+    if (note) lines.push(note);
+  }
+  const preferred = locale.startsWith('zh') ? sections.zh : sections.en;
+  if (preferred.length) return preferred;
+  if (sections.zh.length) return sections.zh;
+  return sections.en.length ? sections.en : sections.common;
 }
 
 export function isUpdateIgnored(
