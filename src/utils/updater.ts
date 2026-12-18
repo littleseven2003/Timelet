@@ -1,15 +1,5 @@
 import type { UpdateCheckResult, UpdateInfo, UpdateProgress } from '../api/updater';
 
-export const sourceNames: Record<string, string> = {
-  github: 'GitHub',
-  'gh-proxy': 'gh-proxy.com',
-  'gh-proxy-org': 'gh-proxy.org',
-  'gh-proxy-hk': 'hk.gh-proxy.org',
-  'gh-proxy-v6': 'v6.gh-proxy.org',
-  'gh-proxy-cdn': 'cdn.gh-proxy.org',
-  'gh-proxy-edgeone': 'edgeone.gh-proxy.org',
-};
-
 /** 双语标题之前的文字只在两种语言均缺失时使用。旧版 GitHub 列表按行清理。 */
 export function releaseNotes(body: string | null | undefined, locale: string): string[] {
   const sections = { zh: [] as string[], en: [] as string[], common: [] as string[] };

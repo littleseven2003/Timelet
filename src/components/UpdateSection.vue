@@ -9,14 +9,12 @@ import {
   formatUpdateDate,
   isUpdateIgnored,
   releaseNotes,
-  sourceNames,
   updateProgressPercent,
 } from '../utils/updater';
 const { t, locale } = useI18n();
 const { settings, loaded, busy, error, persist } = useSettings();
 const {
   currentVersion,
-  mirror,
   update,
   hasChecked,
   checking,
@@ -34,7 +32,6 @@ const {
 } = useUpdater();
 
 const preferenceError = ref('');
-const preferenceNotice = ref('');
 
 const settingsLocked = computed(() => !loaded.value || busy.value || !!error.value);
 const updateBusy = computed(() => checking.value || downloading.value || installing.value);
@@ -61,15 +58,18 @@ const progressLabel = computed(() => {
       })
     : t('settings.updates.downloadedOnly', { downloaded });
 });
-const sourceName = computed(() => {
-  const id = mirror.value?.id;
-  return id ? (sourceNames[id] ?? id) : 'GitHub';
-});
-const sourceLatency = computed(() => {
-  const latency = mirror.value?.latencyMs;
-  return typeof latency === 'number' && Number.isFinite(latency) && latency >= 0
-    ? t('settings.updates.latency', { ms: Math.round(latency) })
-    : '';
+const status = computed(() => {
+  if (checking.value) return t('settings.updates.checking');
+  if (checkError.value) return t('settings.updates.checkError');
+  if (installed.value) return t('settings.updates.installed');
+  if (staged.value && !ignored.value) return t('settings.updates.installReady');
+  if (update.value)
+    return t(ignored.value ? 'settings.updates.ignored' : 'settings.updates.available');
+  if (!hasChecked.value) return t('settings.updates.idle');
+  return settings.value.updateChannel === 'stable' &&
+    installedVersion.value.split('+')[0].includes('-')
+    ? t('settings.updates.noStableUpdate')
+    : t('settings.updates.upToDate');
 });
 
 async function toggleIgnored() {
@@ -77,61 +77,35 @@ async function toggleIgnored() {
   const version = update.value.version;
   const skip = !ignored.value;
   preferenceError.value = '';
-  preferenceNotice.value = '';
   try {
     await persist({ ignoredUpdateVersion: skip ? version : null });
-    preferenceNotice.value = t(
-      skip ? 'settings.updates.ignoredSaved' : 'settings.updates.unignored',
-      { version },
-    );
   } catch (cause) {
     preferenceError.value = String(cause);
   }
-}
-
-async function checkNow() {
-  if (checkDisabled.value) return;
-  preferenceNotice.value = '';
-  await check();
 }
 </script>
 
 <template>
   <div class="updates">
-    <div class="settings-row">
-      <span>
-        <strong>{{ t('settings.updates.currentVersion') }}</strong>
-      </span>
-      <span class="updates__version">
-        <code>v{{ installedVersion }}</code>
-        <button class="btn" type="button" :disabled="checkDisabled" @click="checkNow">
-          {{ checking ? t('settings.updates.checking') : t('settings.updates.check') }}
-        </button>
-      </span>
+    <div class="updates__header">
+      <div>
+        <h2 id="updates-heading">{{ t('about.updatesHeading') }}</h2>
+        <p
+          class="update-status"
+          :class="{ 'update-status--error': checkError && !checking }"
+          :role="checkError && !checking ? 'alert' : 'status'"
+        >
+          {{ status }}
+        </p>
+      </div>
+      <button class="btn" type="button" :disabled="checkDisabled" @click="check()">
+        {{ checkError && !checking ? t('common.retry') : t('settings.updates.check') }}
+      </button>
     </div>
-
-    <p v-if="mirror" class="update-card__source">
-      {{ t('settings.updates.source', { name: sourceName })
-      }}<template v-if="sourceLatency"> · {{ sourceLatency }}</template>
-    </p>
 
     <p v-if="preferenceError" class="error-notice update-message" role="alert">
       {{ t('settings.updates.settingsError') }} {{ preferenceError }}
     </p>
-    <p v-else-if="preferenceNotice" class="update-message" role="status">
-      {{ preferenceNotice }}
-    </p>
-
-    <p v-if="checking" class="update-status" role="status">
-      {{ t('settings.updates.checking') }}
-    </p>
-
-    <div v-if="checkError" class="error-notice update-message" role="alert">
-      <p>{{ t('settings.updates.checkError') }}</p>
-      <button class="btn" type="button" @click="checkNow">
-        {{ t('settings.updates.retry') }}
-      </button>
-    </div>
 
     <div v-if="update" class="update-card">
       <div class="update-card__heading">
@@ -143,9 +117,6 @@ async function checkNow() {
           {{ t('settings.updates.published', { date: publishedAt }) }}
         </span>
       </div>
-      <p v-if="ignored" class="update-ignored" role="status">
-        {{ t('settings.updates.ignored', { version: update.version }) }}
-      </p>
 
       <div v-if="notes.length" class="update-notes">
         <strong>{{ t('settings.updates.notes') }}</strong>
@@ -183,21 +154,14 @@ async function checkNow() {
           {{ t('settings.updates.retryInstall') }}
         </button>
       </p>
-      <p v-if="installed" class="update-status" role="status">
-        {{ t('settings.updates.installed') }}
-      </p>
 
-      <p v-if="staged && !installed" class="update-ready" role="status">
-        {{ t('settings.updates.installReady') }}
-      </p>
-
-      <div class="update-actions">
+      <div v-if="!installed" class="update-actions">
         <template v-if="ignored">
           <button class="btn" type="button" :disabled="checkDisabled" @click="toggleIgnored">
             {{ t('settings.updates.unignore') }}
           </button>
         </template>
-        <template v-else-if="staged && !installed">
+        <template v-else-if="staged">
           <button
             class="btn btn--primary"
             type="button"
@@ -207,7 +171,7 @@ async function checkNow() {
             {{ installing ? t('settings.updates.installing') : t('settings.updates.install') }}
           </button>
         </template>
-        <template v-else-if="!installed">
+        <template v-else>
           <button
             class="btn btn--primary"
             type="button"
@@ -225,69 +189,30 @@ async function checkNow() {
         {{ t('settings.updates.installHint') }}
       </small>
     </div>
-
-    <p v-else-if="hasChecked && !checking && !checkError" class="update-status" role="status">
-      {{
-        settings.updateChannel === 'stable' && installedVersion.split('+')[0].includes('-')
-          ? t('settings.updates.noStableUpdate')
-          : t('settings.updates.upToDate', { version: installedVersion })
-      }}
-    </p>
-    <p v-else-if="!checking && !checkError" class="update-status">
-      {{ t('settings.updates.idle') }}
-    </p>
   </div>
 </template>
 
 <style scoped>
 .updates {
-  border: 0;
-  padding: 0;
   min-width: 0;
-  margin: 0;
 }
-.settings-row {
+.updates__header {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 14px;
-  padding: 6px 0 12px;
-  border-bottom: 1px solid var(--ts-line);
+  gap: 12px;
 }
-.settings-row > span {
-  display: grid;
-  gap: 6px;
-  flex: 1;
-  min-width: min(170px, 100%);
-}
-.settings-row strong {
+.updates__header h2 {
+  margin: 0 0 4px;
   font-size: 13px;
-  font-weight: 500;
+  font-weight: 600;
 }
-.settings-row small {
-  color: var(--ts-text-2);
-  font-size: 11px;
-  line-height: 1.7;
-}
-.updates__version {
-  display: flex !important;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 9px;
-  justify-content: flex-end;
-}
-.updates__version code {
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 12px;
-  color: var(--ts-text-2);
+.updates__header .btn {
+  flex: none;
 }
 .update-message {
   margin: 12px 0 0;
   font-size: 12px;
-}
-.update-message p {
-  margin: 0 0 6px;
 }
 .update-detail {
   display: block;
@@ -297,10 +222,13 @@ async function checkNow() {
   overflow-wrap: anywhere;
 }
 .update-status {
-  margin: 14px 0 0;
+  margin: 0;
   color: var(--ts-text-2);
   font-size: 12px;
   line-height: 1.7;
+}
+.update-status--error {
+  color: var(--ts-coral);
 }
 .update-card {
   display: grid;
@@ -330,34 +258,12 @@ async function checkNow() {
   font-weight: 600;
   letter-spacing: 0.03em;
 }
-.update-card__date,
-.update-card__source {
+.update-card__date {
   color: var(--ts-text-2);
   font-size: 11px;
-  margin: 0;
-}
-.update-card__date {
   margin-inline-start: auto;
 }
-.update-card__source {
-  margin-top: 8px;
-  overflow-wrap: anywhere;
-}
-.update-ignored,
-.update-ready {
-  margin: 0;
-  font-size: 12px;
-  line-height: 1.65;
-}
-.update-ignored {
-  color: var(--ts-amber);
-}
-.update-ready {
-  color: var(--ts-teal);
-}
 .update-notes {
-  border-top: 1px solid var(--ts-line);
-  padding-top: 9px;
   font-size: 12px;
 }
 .update-notes strong {
@@ -421,14 +327,6 @@ async function checkNow() {
   line-height: 1.6;
 }
 @media (max-width: 480px) {
-  .settings-row {
-    gap: 10px;
-    padding: 6px 0 12px;
-  }
-  .updates__version {
-    justify-content: flex-start;
-    width: 100%;
-  }
   .update-card {
     padding: 12px;
   }
