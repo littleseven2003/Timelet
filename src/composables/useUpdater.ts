@@ -5,6 +5,7 @@ import {
   downloadUpdate,
   installUpdate,
   type UpdateCheckResult,
+  type UpdateCheckTrigger,
   type UpdateInfo,
 } from '../api/updater';
 
@@ -48,7 +49,7 @@ export interface UpdaterState {
   installing: Ref<boolean>;
   installed: Ref<boolean>;
   installError: Ref<string>;
-  check: (automatic?: boolean) => Promise<UpdateCheckResult | null>;
+  check: (trigger?: UpdateCheckTrigger) => Promise<UpdateCheckResult | null>;
   download: () => Promise<void>;
   install: () => Promise<void>;
   loadCurrentVersion: () => Promise<void>;
@@ -61,13 +62,14 @@ async function loadCurrentVersion(): Promise<void> {
   currentVersion.value ??= version;
 }
 
-async function check(automatic = false): Promise<UpdateCheckResult | null> {
+async function check(trigger: UpdateCheckTrigger = 'manual'): Promise<UpdateCheckResult | null> {
   if (checking.value || downloading.value || installing.value) return null;
+  const automatic = trigger !== 'manual';
   const token = ++checkGeneration;
   checking.value = true;
   if (!automatic) checkError.value = '';
   try {
-    const next = await checkForUpdates(automatic);
+    const next = await checkForUpdates(trigger);
     if (token !== checkGeneration) return null;
     checkError.value = '';
     const changed = update.value?.version !== next.update?.version;
