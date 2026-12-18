@@ -404,11 +404,14 @@ function openUpdates() {
 }
 
 let pendingCheck = false;
+let firstWindowCheck = true;
 function checkAutomatically() {
   if (document.hidden) return;
   pendingCheck = settingsBusy.value;
   if (pendingCheck || !settingsLoaded.value || !settings.value.autoCheckUpdates) return;
-  void updater.check(true);
+  const trigger = firstWindowCheck ? 'window_open' : 'window_focus';
+  firstWindowCheck = false;
+  void updater.check(trigger);
 }
 
 watch(settingsBusy, (busy) => {

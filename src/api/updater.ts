@@ -28,8 +28,10 @@ export interface UpdateProgress {
   totalBytes: number | null;
 }
 
-export const checkForUpdates = (automatic = false) =>
-  invoke<UpdateCheckResult>('updater_check', { automatic });
+export type UpdateCheckTrigger = 'manual' | 'window_open' | 'window_focus';
+
+export const checkForUpdates = (trigger: UpdateCheckTrigger = 'manual') =>
+  invoke<UpdateCheckResult>('updater_check', { trigger });
 
 export function downloadUpdate(
   version: string,
