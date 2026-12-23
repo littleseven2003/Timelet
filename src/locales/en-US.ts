@@ -205,7 +205,7 @@ export default {
     restore: 'Restore',
     duplicate: 'Duplicate',
     archiveAction: 'Archive',
-    entriesUnit: '{n} entry | {n} entries',
+    entriesUnit: '1 entry | {n} entries',
     featuredLabel: 'Near Isle',
     groups: {
       now: 'Now · Today',
