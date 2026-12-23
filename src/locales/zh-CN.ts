@@ -166,6 +166,7 @@ export default {
     },
   },
   entryTemplates: {
+    undo: '撤销套用模板',
     label: '套用模板',
     project: '项目节点',
     anniversary: '纪念日',

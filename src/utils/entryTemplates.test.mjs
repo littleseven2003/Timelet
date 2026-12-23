@@ -12,7 +12,7 @@ function compile(file, dependency) {
   return `data:text/javascript,${encodeURIComponent(outputText)}`;
 }
 
-const { applyEntryTemplate, entryTemplates } = await import(
+const { applyEntryTemplate, entryTemplates, templateSnapshot } = await import(
   compile('./entryTemplates.ts', compile('./entries.ts'))
 );
 const draft = Object.freeze({
@@ -70,4 +70,13 @@ test('发薪提醒从下一个每月 1 日 09:00 开始', () => {
     assert.equal(next.time, '09:00');
     assert.equal(next.repeat, 'monthly');
   }
+});
+
+test('撤销跨类型模板恢复原计划与通知，保留套用后补充的备注', () => {
+  const before = templateSnapshot(draft);
+  const next = applyEntryTemplate(draft, 'project', 'Project', Date.now());
+  next.note = 'New note';
+  Object.assign(next, before);
+  assert.deepEqual(next, { ...draft, note: 'New note' });
+  assert.notEqual(next.notification, draft.notification);
 });

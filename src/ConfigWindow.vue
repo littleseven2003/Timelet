@@ -484,15 +484,19 @@ async function persistEntry(entry: Entry) {
   const original = JSON.parse(snapshot.value) as Entry;
   await upsert(entry, isNew.value ? undefined : original.updatedAt, editingNearIsle.value);
   showPanelHint.value = first;
+  if (nav.value !== 'now' && nav.value !== entry.entryType) {
+    nav.value = entry.entryType;
+    expanded.value = null;
+  }
+  search.value = '';
+  if (selectedGroupId.value && entry.groupId !== selectedGroupId.value)
+    selectedGroupId.value = null;
 }
 async function save(entry: Entry) {
   if (busy.value || pendingDialog.value || dialogBusy.value) return;
   if (await run(() => persistEntry(entry), t('common.saved'))) {
     editing.value = null;
     undo.value = null;
-    search.value = '';
-    if (selectedGroupId.value && entry.groupId !== selectedGroupId.value)
-      selectedGroupId.value = null;
     focusEntry(entry.id);
   }
 }

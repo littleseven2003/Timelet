@@ -18,7 +18,12 @@ import {
   parseLocalDate,
   notificationIsTarget,
 } from '../utils/entries';
-import { applyEntryTemplate, entryTemplates, type EntryTemplate } from '../utils/entryTemplates';
+import {
+  applyEntryTemplate,
+  entryTemplates,
+  templateSnapshot,
+  type EntryTemplate,
+} from '../utils/entryTemplates';
 import DateTimePicker from './DateTimePicker.vue';
 import EntryTypeSymbol from './EntryTypeSymbol.vue';
 import SegmentedControl from './SegmentedControl.vue';
@@ -56,7 +61,7 @@ const dateButton = ref<HTMLButtonElement>();
 const calendarOpen = ref(
   !draft.value.date || (props.isNew && draft.value.entryType === 'reminder'),
 );
-const appliedTemplate = ref<EntryTemplate>();
+const templateHistory = ref<ReturnType<typeof templateSnapshot>[]>([]);
 const {
   permission,
   permissionBusy,
@@ -280,13 +285,20 @@ function clearNotificationOptions(type: Entry['entryType']) {
 }
 
 function applyTemplate(template: EntryTemplate) {
+  templateHistory.value.push(templateSnapshot(draft.value));
   draft.value = applyEntryTemplate(
     draft.value,
     template,
     t(`entryTemplates.${template}`),
     props.now,
   );
-  appliedTemplate.value = template;
+  calendarOpen.value = false;
+}
+
+function undoTemplate() {
+  const before = templateHistory.value.pop();
+  if (!before) return;
+  Object.assign(draft.value, before);
   calendarOpen.value = false;
 }
 
@@ -322,7 +334,7 @@ function changeType(type: string) {
     // 新建或从其他类型切换为提醒时默认开启；编辑既有提醒时尊重其已保存的开关。
     if (
       authorized.value &&
-      !appliedTemplate.value &&
+      !templateHistory.value.length &&
       !draft.value.notification &&
       (props.isNew || original.entryType !== 'reminder')
     ) {
@@ -389,6 +401,14 @@ defineExpose({ canSave, entryForSave });
             @click="applyTemplate(template)"
           >
             {{ t(`entryTemplates.${template}`) }}
+          </button>
+          <button
+            v-if="templateHistory.length"
+            type="button"
+            class="btn btn--quiet"
+            @click="undoTemplate"
+          >
+            {{ t('entryTemplates.undo') }}
           </button>
         </div>
       </div>

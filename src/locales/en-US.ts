@@ -171,6 +171,7 @@ export default {
     },
   },
   entryTemplates: {
+    undo: 'Undo template',
     label: 'Use a template',
     project: 'Project milestone',
     anniversary: 'Anniversary',
