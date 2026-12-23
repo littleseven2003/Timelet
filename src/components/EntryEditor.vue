@@ -421,7 +421,7 @@ defineExpose({ canSave, entryForSave });
         </div>
       </div>
       <div class="field type-field">
-        <span class="sr-only" id="type-label">{{ t('config.fieldType') }}</span
+        <span id="type-label" class="sr-only">{{ t('config.fieldType') }}</span
         ><SegmentedControl
           :model-value="draft.entryType"
           :options="types"
@@ -444,9 +444,9 @@ defineExpose({ canSave, entryForSave });
           type="text"
           required
           :aria-invalid="nameTouched && !draft.name.trim()"
-          @blur="nameTouched = true"
           maxlength="30"
           :placeholder="t('config.namePlaceholder')"
+          @blur="nameTouched = true"
         />
         <small v-if="nameTouched && !draft.name.trim()" class="field-hint">{{
           t('config.missingName')
@@ -623,11 +623,10 @@ defineExpose({ canSave, entryForSave });
           ><ToggleSwitch v-model="nearIsle" aria-describedby="entry-near-isle-hint"
         /></label>
         <small id="entry-near-isle-hint" class="option-hint">
-          {{
-            nearIsle && nearIsleReplacement
-              ? t('config.nearIsleReplaceHint', { name: nearIsleReplacement })
-              : t('config.nearIsleHint')
-          }}
+          {{ t('config.nearIsleHint') }}
+          <template v-if="nearIsle && nearIsleReplacement">{{
+            t('config.nearIsleReplaceHint', { name: nearIsleReplacement })
+          }}</template>
         </small>
         <div class="field">
           <label for="entry-note">{{ t('config.fieldNote') }}</label

@@ -33,7 +33,6 @@ import {
 import { subscribeNativeEvent } from './utils/appActivity';
 import { shouldAnnounceUpdate } from './utils/updater';
 import IslandAtmosphere from './components/IslandAtmosphere.vue';
-import FeaturedEntry from './components/FeaturedEntry.vue';
 import EntryRow from './components/EntryRow.vue';
 import ConfirmDialog from './components/ConfirmDialog.vue';
 import FeedbackToast from './components/FeedbackToast.vue';
@@ -288,6 +287,19 @@ function switchView(next: typeof view.value) {
   view.value = next;
   expanded.value = null;
   resetContentScroll();
+}
+function entryActions(entry: Entry) {
+  return {
+    expand: () => toggleExpanded(entry.id),
+    completing: (operation: Promise<boolean>) => focusAfterCompletion(entry.id, operation),
+    edit: () => beginEdit(entry),
+    pin: () => togglePin(entry),
+    nearIsle: () => toggleNearIsle(entry),
+    archive: () => setArchived(entry, true),
+    restore: () => setArchived(entry, false),
+    duplicate: () => run(() => duplicate(entry.id, t('config.copySuffix')), t('config.copied')),
+    remove: () => askRemove(entry),
+  };
 }
 function toggleExpanded(id: string) {
   expanded.value = expanded.value === id ? null : id;
@@ -971,15 +983,16 @@ onBeforeUnmount(() => {
             </div>
           </template>
           <template v-else>
-            <FeaturedEntry
+            <EntryRow
               v-if="featured"
+              featured
+              near-isle
+              :group-name="groupNameFor(featured)"
               :entry="featured"
               :now="now"
               :expanded="expanded === featured.id"
               :disabled="busy || !!error"
-              @expand="toggleExpanded(featured.id)"
-              @completing="focusAfterCompletion(featured.id, $event)"
-              @edit="beginEdit"
+              v-on="entryActions(featured)"
             />
             <p v-if="!loaded && !error" class="empty" role="status">{{ t('common.loading') }}</p>
             <div v-else-if="loaded && !filtered.length && !error" class="empty">
@@ -1021,17 +1034,7 @@ onBeforeUnmount(() => {
                   :near-isle="nearIsleEntryId === entry.id"
                   :group-name="groupNameFor(entry)"
                   :disabled="busy || !!error"
-                  @expand="toggleExpanded(entry.id)"
-                  @completing="focusAfterCompletion(entry.id, $event)"
-                  @edit="beginEdit(entry)"
-                  @pin="togglePin(entry)"
-                  @near-isle="toggleNearIsle(entry)"
-                  @archive="setArchived(entry, true)"
-                  @restore="setArchived(entry, false)"
-                  @duplicate="
-                    run(() => duplicate(entry.id, t('config.copySuffix')), t('config.copied'))
-                  "
-                  @remove="askRemove(entry)"
+                  v-on="entryActions(entry)"
                 />
               </template>
             </TimelineView>
@@ -1048,17 +1051,7 @@ onBeforeUnmount(() => {
                     :near-isle="nearIsleEntryId === entry.id"
                     :group-name="groupNameFor(entry)"
                     :disabled="busy || !!error"
-                    @expand="toggleExpanded(entry.id)"
-                    @completing="focusAfterCompletion(entry.id, $event)"
-                    @edit="beginEdit(entry)"
-                    @pin="togglePin(entry)"
-                    @near-isle="toggleNearIsle(entry)"
-                    @archive="setArchived(entry, true)"
-                    @restore="setArchived(entry, false)"
-                    @duplicate="
-                      run(() => duplicate(entry.id, t('config.copySuffix')), t('config.copied'))
-                    "
-                    @remove="askRemove(entry)"
+                    v-on="entryActions(entry)"
                   />
                 </ul>
               </section>

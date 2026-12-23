@@ -13,6 +13,7 @@ import {
 } from '../utils/entries';
 import EntryTypeSymbol from './EntryTypeSymbol.vue';
 import InterfaceSymbol from './InterfaceSymbol.vue';
+import FeaturedEntry from './FeaturedEntry.vue';
 import ReminderActions from './ReminderActions.vue';
 const props = defineProps<{
   entry: Entry;
@@ -21,6 +22,7 @@ const props = defineProps<{
   compact?: boolean;
   disabled?: boolean;
   nearIsle?: boolean;
+  featured?: boolean;
   groupName?: string;
 }>();
 defineEmits<{
@@ -60,8 +62,27 @@ const status = computed(() => {
 </script>
 
 <template>
-  <li class="entry-row" :class="{ compact, expanded }">
+  <component
+    :is="featured ? 'article' : 'li'"
+    class="entry-row"
+    :class="{ compact, expanded, featured }"
+  >
+    <FeaturedEntry
+      v-if="featured"
+      :entry="entry"
+      :now="now"
+      :timing="timing"
+      :expired="expired"
+      :status="status"
+      :text="text"
+      :compact-text="compactText"
+      :meta="compact ? compactMeta : fullMeta"
+      :compact="compact"
+      :expanded="expanded"
+      @expand="$emit('expand')"
+    />
     <button
+      v-else
       class="entry-row__summary"
       type="button"
       :data-entry-id="entry.id"
@@ -129,8 +150,11 @@ const status = computed(() => {
           </button>
         </template>
       </div>
+      <p v-if="!entry.archived && !compact" class="entry-row__hint">
+        {{ t('config.nearIsleHint') }} {{ t('config.pinHint') }}
+      </p>
     </div>
-  </li>
+  </component>
 </template>
 
 <style scoped>
@@ -138,6 +162,7 @@ const status = computed(() => {
   list-style: none;
   border-bottom: 1px solid var(--ts-line);
 }
+.entry-row.featured:not(.expanded),
 .entry-row:last-child {
   border-bottom: 0;
 }
@@ -224,6 +249,12 @@ const status = computed(() => {
   padding-top: 8px;
   border-top: 1px solid var(--ts-line);
 }
+.entry-row__hint {
+  color: var(--ts-text-2);
+  margin: 6px 0;
+  font-size: 11px;
+  line-height: 1.5;
+}
 .entry-row__note {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
@@ -239,6 +270,10 @@ const status = computed(() => {
 .compact .entry-row__detail {
   margin: 0 8px 8px 30px;
   padding-top: 6px;
+}
+.featured .entry-row__detail {
+  margin: 0 10px 9px;
+  border-top: 0;
 }
 .compact .entry-row__summary {
   display: grid;
