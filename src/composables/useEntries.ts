@@ -3,7 +3,9 @@ import { computed, onMounted, onBeforeUnmount, ref } from 'vue';
 import type { Entry, EntryGroup } from '../types/entry';
 import {
   createEntryGroup,
-  deleteEntry,
+  changeEntryState,
+  undoEntryState,
+  type EntryAction,
   deleteEntryGroup,
   listEntries,
   renameEntryGroup,
@@ -79,11 +81,11 @@ async function retry() {
   await ensureChangeListener();
   if (isAppActive()) await reload();
 }
-async function mutate(action: (mutationId: string) => Promise<void>) {
+async function mutate<T>(action: (mutationId: string) => Promise<T>) {
   if (busy.value) throw new Error(i18n.global.t('common.saving'));
   busy.value = true;
   try {
-    await action(createMutationId());
+    return await action(createMutationId());
   } finally {
     if (isAppActive()) await reload();
     else requestSync('entries');
@@ -114,14 +116,14 @@ export function useEntries() {
     ).toISOString();
     return mutate((id) => saveEntry({ ...entry, updatedAt }, expectedUpdatedAt, nearIsle, id));
   };
-  const remove = (id: string) => mutate((mutationId) => deleteEntry(id, mutationId));
+  const changeState = (entry: Entry, action: EntryAction) =>
+    mutate(async (token) => {
+      await changeEntryState(entry, action, token);
+      return () => mutate((id) => undoEntryState(token, id));
+    });
   const setNearIsle = (id?: string) => mutate((mutationId) => setNearIsleEntry(id, mutationId));
   const reorder = (ids: string[], reset = false) =>
     mutate((mutationId) => reorderEntries(ids, reset, mutationId));
-  const setArchive = async (id: string, archived: boolean) => {
-    const target = entries.value.find((entry) => entry.id === id);
-    if (target) await upsert({ ...target, archived, updatedAt: new Date().toISOString() });
-  };
   const duplicate = async (id: string, suffix = i18n.global.t('config.copySuffix')) => {
     const target = entries.value.find((entry) => entry.id === id);
     if (!target) return;
@@ -155,11 +157,9 @@ export function useEntries() {
     busy,
     reload: retry,
     upsert,
-    remove,
+    changeState,
     setNearIsle,
     reorder,
-    archive: (id: string) => setArchive(id, true),
-    restore: (id: string) => setArchive(id, false),
     duplicate,
     ensureChangeListener,
   };

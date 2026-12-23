@@ -2,6 +2,7 @@
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { useClock } from '../composables/useClock';
+import { normalizeTime, reminderShortcut } from '../utils/entryDraft';
 import { dateIso } from '../utils/entries';
 
 // 自研日期（可选时刻）选择器，替代原生控件；不引入第三方依赖
@@ -12,6 +13,7 @@ const props = defineProps<{
   time: string | null;
   /** 是否启用时刻选择 */
   withTime: boolean;
+  singleReminder?: boolean;
   /** 快捷选项面向过去（正计时起始日）还是未来（倒计时目标日） */
   past?: boolean;
 }>();
@@ -190,19 +192,39 @@ function applyQuick(offset: number) {
   emit('update:date', dateIso(date));
 }
 
-const hour = computed(() => (props.time ?? '09:00').split(':')[0]!);
-const minute = computed(() => (props.time ?? '09:00').split(':')[1]!);
+// 键入时保留单个数字供继续输入，同时把规范值或非法原文同步到草稿。
+// 快捷键和离开确认可能早于 blur，不能依赖 change 才更新父组件。
+const hour = ref('09');
+const minute = ref('00');
+function draftTime() {
+  return normalizeTime(hour.value, minute.value) ?? hour.value + ':' + minute.value;
+}
+watch(
+  () => props.time,
+  (value) => {
+    if (value === draftTime()) return;
+    const parts = (value ?? '09:00').split(':');
+    hour.value = parts[0]!;
+    minute.value = parts.slice(1).join(':');
+  },
+  { immediate: true },
+);
 
 function updateTime(part: 'hour' | 'minute', value: string) {
-  const next = part === 'hour' ? `${value}:${minute.value}` : `${hour.value}:${value}`;
-  emit('update:time', next);
+  const field = part === 'hour' ? hour : minute;
+  field.value = value;
+  emit('update:time', draftTime());
+}
+function formatField(field: 'hour' | 'minute') {
+  const raw = field === 'hour' ? hour : minute;
+  if (/^\d$/.test(raw.value)) raw.value = raw.value.padStart(2, '0');
 }
 
 // 步进调节：时 0-23、分 0-59 循环，支持逐分钟
 function step(part: 'hour' | 'minute', delta: number) {
   const max = part === 'hour' ? 24 : 60;
-  const raw = Number((props.time ?? '09:00').split(':')[part === 'hour' ? 0 : 1]);
-  const current = Number.isNaN(raw) ? 0 : raw;
+  const raw = Number(part === 'hour' ? hour.value : minute.value);
+  const current = Number.isInteger(raw) && raw >= 0 && raw < max ? raw : 0;
   const next = String((current + delta + max) % max).padStart(2, '0');
   updateTime(part, next);
 }
@@ -210,17 +232,6 @@ function step(part: 'hour' | 'minute', delta: number) {
 // 滚轮调节：向上增、向下减
 function onWheel(part: 'hour' | 'minute', event: WheelEvent) {
   step(part, event.deltaY < 0 ? 1 : -1);
-}
-
-// 键入提交：超出范围时收敛到合法值
-function commit(part: 'hour' | 'minute', raw: string) {
-  const max = part === 'hour' ? 23 : 59;
-  const parsed = Math.floor(Number(raw));
-  const value = String(Math.min(max, Math.max(0, Number.isNaN(parsed) ? 0 : parsed))).padStart(
-    2,
-    '0',
-  );
-  updateTime(part, value);
 }
 
 // 按住 ▲▼ 连发：400ms 延迟后以 110ms 间隔重复
@@ -248,8 +259,13 @@ onBeforeUnmount(() => {
   window.removeEventListener('pointercancel', stopHold);
 });
 
-// 与逐分钟输入保持一致，不把“现在”提前到上一个五分钟节点。
 function setNow() {
+  if (props.singleReminder) {
+    const next = reminderShortcut(Date.now());
+    emit('update:date', next.date);
+    emit('update:time', next.time);
+    return;
+  }
   const now = new Date();
   const value = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
   emit('update:time', value);
@@ -386,7 +402,8 @@ function setNow() {
           inputmode="numeric"
           :value="hour"
           :aria-label="t('config.hourLabel')"
-          @change="commit('hour', ($event.target as HTMLInputElement).value)"
+          @input="updateTime('hour', ($event.target as HTMLInputElement).value)"
+          @blur="formatField('hour')"
           @wheel.prevent="onWheel('hour', $event)"
         />
         <div class="tstep__btns">
@@ -420,7 +437,8 @@ function setNow() {
           inputmode="numeric"
           :value="minute"
           :aria-label="t('config.minuteLabel')"
-          @change="commit('minute', ($event.target as HTMLInputElement).value)"
+          @input="updateTime('minute', ($event.target as HTMLInputElement).value)"
+          @blur="formatField('minute')"
           @wheel.prevent="onWheel('minute', $event)"
         />
         <div class="tstep__btns">
@@ -446,7 +464,7 @@ function setNow() {
       </div>
 
       <button class="picker__now" type="button" @click="setNow">
-        {{ t('config.timeNow') }}
+        {{ t(singleReminder ? 'reminder.inFiveMinutes' : 'config.timeNow') }}
       </button>
     </div>
   </div>

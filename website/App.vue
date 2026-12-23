@@ -93,7 +93,7 @@ const heroUrl = computed(() =>
 const answers = [
   [
     '怎么记下第一件事？',
-    '点快捷面板右上角的「＋」，选「倒数日」，写上「海岛旅行」，选出发日期并保存。想记坚持了多久就选「正数日」，想准时收到通知就选「提醒」并设置时间。',
+    '点快捷面板右上角的「＋」，选「倒数日」，写上「海岛旅行」，选出发日期并保存。想记坚持了多久就选「正数日」，选「提醒」可以记录时间。Mac 允许通知并开启条目开关后可收到系统提醒，Windows 版仅记录。',
   ],
   [
     '数据存在哪里？',
@@ -105,7 +105,7 @@ const answers = [
   ],
   [
     '为什么没收到通知？',
-    '系统通知目前仅支持 macOS。先看时屿是否正在运行、提醒是否暂停。打开条目确认「系统通知」已开启，再到「设置 → 提醒与通知」请求通知权限。曾经拒绝过的话，请在系统通知设置中允许 Timelet，并检查专注模式。',
+    'Windows 版仅记录，不会发送系统通知。Mac 上请保持时屿运行，在条目里请求权限并开启「系统通知」。曾经拒绝过的话，请在系统通知设置中允许 Timelet，并检查专注模式。',
   ],
   [
     '怎样选对安装包？',
@@ -158,6 +158,9 @@ const answers = [
               {{ primary === 'stable' ? '正式版' : '测试版 · 预览构建' }} · 免费开源</small
             >
             <small v-else>适用于 Mac 和 Windows 电脑 · 免费开源</small>
+            <small v-if="!recommended || index >= 2"
+              >Windows 版仅记录提醒时间，不会发送系统通知。</small
+            >
           </div>
           <div
             class="frame"
@@ -238,6 +241,7 @@ const answers = [
                   : '日常使用建议选择正式版。'
             }}
           </p>
+          <p>系统通知仅支持 macOS，Windows 版仅记录提醒时间。</p>
           <div :key="channel + line" class="packages">
             <div
               v-for="(platform, i) in platforms"

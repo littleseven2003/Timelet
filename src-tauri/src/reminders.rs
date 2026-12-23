@@ -359,6 +359,23 @@ impl ScheduleSeries {
     }
 }
 
+// 纯日期按本地日历查找，保留原始锚点，避免月末和闰日截断累积。
+pub(crate) fn entry_target_date(
+    entry: &crate::storage::Entry,
+    today: NaiveDate,
+) -> Option<NaiveDate> {
+    let anchor = NaiveDate::parse_from_str(&entry.date, "%Y-%m-%d").ok()?;
+    let Some(repeat) = entry.repeat.as_deref() else {
+        return Some(anchor);
+    };
+    let repeat = RepeatKind::parse(repeat)?;
+    today
+        .max(anchor)
+        .iter_days()
+        .take(MAX_SEARCH_DAYS as usize)
+        .find(|&day| repeat.allows(anchor, day))
+}
+
 // 条目本身的目标时刻独立于通知提前量、权限及投递状态。
 pub(crate) fn entry_deadline<Tz: TimeZone>(
     entry: &crate::storage::Entry,

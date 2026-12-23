@@ -217,6 +217,27 @@ struct Counts {
     removed: usize,
 }
 
+#[derive(Default, Serialize)]
+struct OccurrenceCounts {
+    completed: usize,
+    snoozed: usize,
+    pending: usize,
+}
+
+fn occurrence_counts(store: &Store) -> OccurrenceCounts {
+    let mut counts = OccurrenceCounts::default();
+    for row in &store.reminder_state.occurrences {
+        if row.status == crate::reminders::OccurrenceStatus::Completed {
+            counts.completed += 1;
+        } else if row.effective_at > row.planned_at {
+            counts.snoozed += 1;
+        } else {
+            counts.pending += 1;
+        }
+    }
+    counts
+}
+
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Preview {
@@ -224,6 +245,9 @@ pub struct Preview {
     entries: Counts,
     groups: Counts,
     replace_group_additions: usize,
+    local_occurrences: OccurrenceCounts,
+    incoming_occurrences: OccurrenceCounts,
+    changed_occurrences: usize,
 }
 
 struct Prepared {
@@ -334,11 +358,27 @@ fn summarize(current: &Store, incoming: &Store, token: String) -> Preview {
         .keys()
         .filter(|id| !incoming_groups.contains(*id))
         .count();
+    // 同样的总数可能对应不同计划、稍后时间或投递状态。
+    let mut rows: HashMap<_, _> = current
+        .reminder_state
+        .occurrences
+        .iter()
+        .map(|o| (&o.id, o))
+        .collect();
+    let changed = incoming
+        .reminder_state
+        .occurrences
+        .iter()
+        .filter(|o| rows.remove(&o.id) != Some(*o))
+        .count();
     Preview {
         token,
         entries,
         groups,
         replace_group_additions,
+        local_occurrences: occurrence_counts(current),
+        incoming_occurrences: occurrence_counts(incoming),
+        changed_occurrences: changed + rows.len(),
     }
 }
 
@@ -408,6 +448,9 @@ fn restore(
     live.change(|store| {
         let baseline = prepared.baseline;
         let current = snapshot(store.clone(), settings)?;
+        if matches!(strategy,Strategy::Replace) && current.reminder_state.occurrences != baseline.reminder_state.occurrences {
+            return Err(crate::locale::tr("提醒记录已变化，未替换数据。请重新选择文件，核对差异后再确认。","Reminder records changed. Nothing was replaced. Select the file again to review and confirm the changes.").into());
+        }
         if current.entries != baseline.entries
             || current.groups != baseline.groups
             || current.settings != baseline.settings
@@ -845,6 +888,48 @@ mod tests {
             true, true, false, "dark", 8, {"mode":"specific","entryId":"trip"}, null
         ]);
         assert!(Backup::parse(&malformed.to_string()).is_err());
+    }
+
+    #[test]
+    fn replace_invalidates_preview_on_occurrence_only_changes_but_merge_preserves_them() {
+        for change in ["complete", "snooze", "delivery", "remove"] {
+            let fixture = Fixture::new();
+            let mut old = sample();
+            old.reminder_state.occurrences[0].status = OccurrenceStatus::Pending;
+            fixture.persist(old.clone());
+            let replace = fixture.prepare(old.clone());
+            let merge = fixture.prepare(old.clone());
+            let mut changed = old;
+            let row = &mut changed.reminder_state.occurrences[0];
+            match change {
+                "complete" => row.status = OccurrenceStatus::Completed,
+                "snooze" => row.effective_at += chrono::Duration::minutes(5),
+                "delivery" => row.delivery = crate::reminders::DeliveryStatus::Submitted,
+                _ => changed.reminder_state.occurrences.clear(),
+            }
+            let preview = summarize(&changed, &replace.incoming, "test".into());
+            assert_eq!(preview.changed_occurrences, 1);
+            assert_eq!(preview.incoming_occurrences.pending, 1);
+            assert_eq!(
+                preview.local_occurrences.snoozed,
+                usize::from(change == "snooze")
+            );
+            assert_eq!(
+                preview.local_occurrences.completed,
+                usize::from(change == "complete")
+            );
+            fixture.persist(changed.clone());
+            assert!(
+                fixture.apply(replace, Strategy::Replace).is_err(),
+                "{change}"
+            );
+            assert!(!fixture.root.join("backups").exists());
+            fixture.apply(merge, Strategy::Merge).unwrap();
+            assert_eq!(
+                fixture.live.list().unwrap().reminder_state,
+                changed.reminder_state
+            );
+        }
     }
 
     #[test]

@@ -109,8 +109,18 @@ function repeatOccurrence(entry: Entry, threshold: number, direction: 1 | -1): D
   }
 }
 
+// 纯日期通知的 09:00 和提前阶段均不是目标时刻。
+export function notificationIsTarget(entry: Entry): boolean {
+  return (
+    entry.entryType === 'countdown' &&
+    !!entry.time &&
+    !!entry.repeat &&
+    !entry.notification?.countdownStages
+  );
+}
+
 export function effectiveDeadline(entry: Entry, nowMs: number, timing?: EntryTiming): Date {
-  if (timing?.plannedAt && entry.entryType !== 'elapsed') {
+  if (timing?.plannedAt && (entry.entryType === 'reminder' || notificationIsTarget(entry))) {
     const planned = new Date(timing.plannedAt);
     if (
       !entry.repeat ||

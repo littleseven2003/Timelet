@@ -11,7 +11,7 @@ import {
   type SnoozeMinutes,
 } from '../api/entries';
 import type { Entry, Occurrence, ReminderPermission, ReminderSnapshot } from '../types/entry';
-import type { EntryTiming } from '../utils/entries';
+import { notificationIsTarget, type EntryTiming } from '../utils/entries';
 import {
   createMutationId,
   isAppActive,
@@ -81,7 +81,7 @@ function timingFor(entry: Entry): EntryTiming | undefined {
     plannedAt:
       entry.entryType === 'reminder'
         ? (pending?.effectiveAt ?? schedule?.next?.plannedAt ?? schedule?.latest?.plannedAt)
-        : entry.repeat && !entry.notification.countdownStages
+        : notificationIsTarget(entry)
           ? schedule?.next?.plannedAt
           : undefined,
     pending: !!pending,

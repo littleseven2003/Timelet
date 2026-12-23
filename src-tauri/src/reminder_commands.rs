@@ -37,6 +37,7 @@ pub(crate) struct ReminderSnapshot {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct PermissionStatus {
+    supported: bool,
     authorization: String,
     alerts_enabled: bool,
     notification_center_enabled: bool,
@@ -93,6 +94,7 @@ pub(crate) async fn reminder_permission() -> Result<PermissionStatus, String> {
     if crate::notifications::available() {
         return tauri::async_runtime::spawn_blocking(|| {
             native::wait_for(crate::notifications::permission).map(|status| PermissionStatus {
+                supported: true,
                 authorization: status.authorization,
                 alerts_enabled: status.alerts_enabled,
                 notification_center_enabled: status.notification_center_enabled,
@@ -103,6 +105,7 @@ pub(crate) async fn reminder_permission() -> Result<PermissionStatus, String> {
     }
 
     Ok(PermissionStatus {
+        supported: false,
         authorization: "unsupported".into(),
         alerts_enabled: false,
         notification_center_enabled: false,

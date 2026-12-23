@@ -16,6 +16,7 @@ import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { getReminderHistory } from './api/entries';
 import type { Entry, EntryType, Occurrence } from './types/entry';
+import { canNotify, nextMorning } from './utils/entryDraft';
 import { createDraft, useEntries } from './composables/useEntries';
 import { useClock } from './composables/useClock';
 import { useStructureClock } from './composables/useStructureClock';
@@ -58,9 +59,7 @@ const {
   busy,
   reload,
   upsert,
-  remove,
-  archive,
-  restore,
+  changeState,
   duplicate,
   reorder,
   setNearIsle,
@@ -75,6 +74,8 @@ const {
 const updater = useUpdater();
 const {
   snapshot: reminders,
+  permission,
+  permissionError,
   error: reminderError,
   busy: reminderBusy,
   isCompleted,
@@ -445,11 +446,12 @@ function beginEdit(entry?: Entry) {
     if (!entry && (nav.value === 'elapsed' || nav.value === 'reminder')) {
       editing.value.entryType = nav.value;
       if (nav.value === 'reminder') {
-        editing.value.time = '09:00';
-        editing.value.notification = {
-          revision: crypto.randomUUID(),
-          enabledAt: new Date().toISOString(),
-        };
+        Object.assign(editing.value, nextMorning(Date.now()));
+        if (!permissionError.value && canNotify(permission.value))
+          editing.value.notification = {
+            revision: crypto.randomUUID(),
+            enabledAt: new Date().toISOString(),
+          };
       }
     }
     snapshot.value = JSON.stringify(editing.value);
@@ -504,32 +506,24 @@ async function toggleNearIsle(entry: Entry) {
   focusEntry(entry.id);
 }
 async function setArchived(entry: Entry, archived: boolean) {
-  if (
-    await run(
-      () => (archived ? archive(entry.id) : restore(entry.id)),
-      t(archived ? 'config.archived' : 'config.restored'),
-    )
-  ) {
-    undo.value = () => (archived ? restore(entry.id) : archive(entry.id));
+  await run(async () => {
+    const revert = await changeState(entry, archived ? 'archive' : 'restore');
+    showMessage(t(archived ? 'config.archived' : 'config.restored'));
+    undo.value = revert;
     expanded.value = null;
     focusEntry();
-  }
+  });
 }
 function askRemove(entry: Entry) {
-  const wasNearIsle = nearIsleEntryId.value === entry.id;
   pendingDialog.value = {
     title: t('config.deleteConfirmTitle'),
     text: t('config.deleteConfirmText', { name: entry.name }),
     confirm: t('config.delete'),
     danger: true,
     run: async () => {
-      await remove(entry.id);
+      const revert = await changeState(entry, 'delete');
       showMessage(t('config.deleted'));
-      undo.value = async () => {
-        if (entries.value.some((e) => e.id === entry.id)) throw new Error(t('config.undoConflict'));
-        const groupId = groupNameFor(entry) ? entry.groupId : undefined;
-        await upsert({ ...entry, groupId }, undefined, wasNearIsle);
-      };
+      undo.value = revert;
       expanded.value = null;
       focusEntry();
     },

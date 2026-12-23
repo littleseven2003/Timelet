@@ -128,7 +128,8 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             storage::entry_list,
             storage::entry_save,
-            storage::entry_delete,
+            storage::entry_change_state,
+            storage::entry_undo_state,
             storage::entry_set_near_isle,
             storage::entry_reorder,
             storage::group_create,
