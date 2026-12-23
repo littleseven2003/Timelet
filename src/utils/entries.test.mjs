@@ -583,3 +583,16 @@ test('纯日期目标与通知分开，完成、九点和午夜前后各视图�
     assert.equal(u.timelineGroups([birthday], now, () => timing).days[0].date, expected);
   }
 });
+
+test('仅记录标记只取决于提醒条目的通知规则，保留投递异常和待处理状态', () => {
+  const reminder = entry({ entryType: 'reminder' });
+  assert.equal(u.reminderStatusKey(reminder), 'reminder.recordOnlyTag');
+  assert.equal(u.reminderStatusKey({ ...reminder, notification: null }), 'reminder.recordOnlyTag');
+  assert.equal(u.reminderStatusKey(entry()), '');
+  const enabled = { ...reminder, notification: {} };
+  assert.equal(u.reminderStatusKey(enabled), '');
+  assert.equal(u.reminderStatusKey(enabled, { delivery: 'submitted' }), 'reminder.pending');
+  for (const delivery of ['failed', 'needsConfirmation']) {
+    assert.equal(u.reminderStatusKey(enabled, { delivery }), 'reminder.delivery.' + delivery);
+  }
+});

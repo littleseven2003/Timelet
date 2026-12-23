@@ -9,6 +9,7 @@ import {
   formatEntryScheduleMeta,
   formatEntryText,
   isExpiredCountdown,
+  reminderStatusKey,
 } from '../utils/entries';
 import EntryTypeSymbol from './EntryTypeSymbol.vue';
 import InterfaceSymbol from './InterfaceSymbol.vue';
@@ -53,11 +54,8 @@ const fullMeta = computed(
 );
 const expired = computed(() => isExpiredCountdown(props.entry, props.now, timing.value));
 const status = computed(() => {
-  if (!pending.value) return '';
-  if (pending.value.delivery === 'failed' || pending.value.delivery === 'needsConfirmation') {
-    return t(`reminder.delivery.${pending.value.delivery}`);
-  }
-  return t('reminder.pending');
+  const key = reminderStatusKey(props.entry, pending.value);
+  return key ? t(key) : '';
 });
 </script>
 
@@ -83,8 +81,7 @@ const status = computed(() => {
           ><span v-if="nearIsle" class="near-isle-tag">{{ t('config.nearIsleTag') }}</span></span
         >
         <span class="entry-row__meta">
-          {{ compact ? compactMeta : fullMeta }}
-          <template v-if="status"> · {{ status }}</template>
+          <strong v-if="status">{{ status }} · </strong>{{ compact ? compactMeta : fullMeta }}
         </span>
       </span>
       <span class="entry-row__value" :class="{ expired, elapsed: entry.entryType === 'elapsed' }">

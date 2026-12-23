@@ -1,4 +1,4 @@
-import type { DisplayUnit, Entry, ScheduledTime } from '../types/entry';
+import type { DisplayUnit, Entry, Occurrence, ScheduledTime } from '../types/entry';
 
 export interface EntryTiming {
   plannedAt?: string;
@@ -6,6 +6,15 @@ export interface EntryTiming {
   completed?: boolean;
 }
 export type TimingFor = (entry: Entry) => EntryTiming | undefined;
+
+export function reminderStatusKey(entry: Entry, pending?: Occurrence) {
+  if (entry.entryType === 'reminder' && !entry.notification) return 'reminder.recordOnlyTag';
+  if (!pending) return '';
+  if (pending.delivery === 'failed' || pending.delivery === 'needsConfirmation') {
+    return `reminder.delivery.${pending.delivery}`;
+  }
+  return 'reminder.pending';
+}
 
 export function filterEntries(
   entries: Entry[],

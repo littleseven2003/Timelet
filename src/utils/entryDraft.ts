@@ -8,6 +8,10 @@ export function canNotify(permission: ReminderPermission | null): boolean {
   );
 }
 
+export function newNotificationRule(now = Date.now()) {
+  return { revision: crypto.randomUUID(), enabledAt: new Date(now).toISOString() };
+}
+
 export function nextMorning(now: number) {
   const date = new Date(now);
   date.setHours(9, 0, 0, 0);

@@ -16,7 +16,7 @@ import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { getReminderHistory } from './api/entries';
 import type { Entry, EntryType, Occurrence } from './types/entry';
-import { canNotify, nextMorning } from './utils/entryDraft';
+import { newNotificationRule, nextMorning } from './utils/entryDraft';
 import { createDraft, useEntries } from './composables/useEntries';
 import { useClock } from './composables/useClock';
 import { useStructureClock } from './composables/useStructureClock';
@@ -74,8 +74,7 @@ const {
 const updater = useUpdater();
 const {
   snapshot: reminders,
-  permission,
-  permissionError,
+  authorized,
   error: reminderError,
   busy: reminderBusy,
   isCompleted,
@@ -455,11 +454,7 @@ function beginEdit(entry?: Entry, initialType?: EntryType) {
       editing.value.entryType = type;
       if (type === 'reminder') {
         Object.assign(editing.value, nextMorning(Date.now()));
-        if (!permissionError.value && canNotify(permission.value))
-          editing.value.notification = {
-            revision: crypto.randomUUID(),
-            enabledAt: new Date().toISOString(),
-          };
+        if (authorized.value) editing.value.notification = newNotificationRule();
       }
     }
     snapshot.value = JSON.stringify(editing.value);

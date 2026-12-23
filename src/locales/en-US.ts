@@ -113,6 +113,7 @@ export default {
   reminder: {
     pastSingle: 'This time has passed. Choose a future time or turn off notifications.',
     moveTomorrow: 'Same time tomorrow',
+    recordOnlyTag: 'Record only',
     recordOnly: 'Turn off notifications',
     recordOnlyHint: 'Record only. No system notification will be sent.',
     inFiveMinutes: 'In 5 min',

@@ -9,7 +9,12 @@ import type {
   ScheduledTime,
 } from '../types/entry';
 import { useReminders } from '../composables/useReminders';
-import { canNotify, nextMorning, tomorrow, isPastSingleReminder } from '../utils/entryDraft';
+import {
+  newNotificationRule,
+  nextMorning,
+  tomorrow,
+  isPastSingleReminder,
+} from '../utils/entryDraft';
 import { previewReminder } from '../api/entries';
 import {
   formatEntryScheduleMeta,
@@ -63,6 +68,7 @@ const templatesOpen = ref(false);
 const nameTouched = ref(false);
 const templateHistory = ref<ReturnType<typeof templateSnapshot>[]>([]);
 const {
+  authorized,
   permission,
   permissionBusy,
   permissionError,
@@ -70,7 +76,6 @@ const {
   openNotificationSettings,
   refreshPermission,
 } = useReminders();
-const authorized = computed(() => canNotify(permission.value) && !permissionError.value);
 const isMac = /Mac/i.test(navigator.platform);
 const permissionText = computed(() => {
   if (permissionError.value) return t('reminder.permissionReadFailed');
@@ -254,10 +259,6 @@ const canSave = computed(
   () => !props.busy && !props.blocked && !permissionBusy.value && !saveIssue.value,
 );
 
-function newNotificationRule(now = Date.now()) {
-  return { revision: crypto.randomUUID(), enabledAt: new Date(now).toISOString() };
-}
-
 type NotificationOption = 'countdownStages' | 'anniversary' | 'hundredDays';
 
 // 每次替换整个规则对象，确保预览监听能感知选项变化；关闭的选项直接移除，
@@ -291,6 +292,7 @@ function applyTemplate(template: EntryTemplate) {
     template,
     t(`entryTemplates.${template}`),
     props.now,
+    authorized.value && template === 'payday' ? newNotificationRule() : undefined,
   );
   calendarOpen.value = false;
 }
@@ -332,14 +334,7 @@ function changeType(type: string) {
       Object.assign(draft.value, nextMorning(Date.now()));
     if (!draft.value.time) draft.value.time = '09:00';
     // 新建或从其他类型切换为提醒时默认开启；编辑既有提醒时尊重其已保存的开关。
-    if (
-      authorized.value &&
-      !templateHistory.value.length &&
-      !draft.value.notification &&
-      (props.isNew || original.entryType !== 'reminder')
-    ) {
-      draft.value.notification = newNotificationRule();
-    }
+    if (props.isNew || original.entryType !== 'reminder') toggleNotification(true);
   }
 }
 function toggleTime(enabled: boolean) {
@@ -553,7 +548,7 @@ defineExpose({ canSave, entryForSave });
           </button>
         </div>
         <small v-if="notificationHint">{{ notificationHint }}</small>
-        <small v-else-if="authorized && draft.entryType === 'reminder' && !draft.notification">{{
+        <small v-else-if="draft.entryType === 'reminder' && !draft.notification">{{
           t('reminder.recordOnlyHint')
         }}</small>
         <template v-if="notificationOn && draft.entryType === 'countdown'">

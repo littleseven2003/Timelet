@@ -11,6 +11,7 @@ import {
   formatEntryScheduleMeta,
   formatEntryText,
   isExpiredCountdown,
+  reminderStatusKey,
 } from '../utils/entries';
 const props = defineProps<{
   entry: Entry;
@@ -35,11 +36,8 @@ const compactMeta = computed(() => formatCompactEntryMeta(props.entry, props.now
 const fullMeta = computed(() => formatEntryScheduleMeta(props.entry, props.now, t, timing.value));
 const expired = computed(() => isExpiredCountdown(props.entry, props.now, timing.value));
 const status = computed(() => {
-  if (!pending.value) return '';
-  if (pending.value.delivery === 'failed' || pending.value.delivery === 'needsConfirmation') {
-    return t(`reminder.delivery.${pending.value.delivery}`);
-  }
-  return t('reminder.pending');
+  const key = reminderStatusKey(props.entry, pending.value);
+  return key ? t(key) : '';
 });
 const arcValueParts = computed(() => {
   const value = compactText.value.trim();
@@ -73,8 +71,7 @@ const arcValueParts = computed(() => {
       <span class="feature__eyebrow">{{ t('config.featuredLabel') }}</span>
       <strong class="feature__name">{{ entry.name }}</strong>
       <span class="feature__date">
-        {{ compact ? compactMeta : fullMeta }}
-        <template v-if="status"> · {{ status }}</template>
+        <strong v-if="status">{{ status }} · </strong>{{ compact ? compactMeta : fullMeta }}
       </span>
     </div>
     <template v-if="compact">

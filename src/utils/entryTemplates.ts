@@ -15,6 +15,7 @@ export function applyEntryTemplate(
   template: EntryTemplate,
   name: string,
   now: number,
+  reminderRule?: Entry['notification'],
 ): Entry {
   const date = startOfToday(now);
   const next: Entry = {
@@ -35,6 +36,7 @@ export function applyEntryTemplate(
       break;
     case 'payday':
       next.entryType = 'reminder';
+      next.notification = reminderRule;
       next.time = '09:00';
       next.repeat = 'monthly';
       date.setDate(1);

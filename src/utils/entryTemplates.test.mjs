@@ -80,3 +80,11 @@ test('撤销跨类型模板恢复原计划与通知，保留套用后补充的�
   assert.deepEqual(next, { ...draft, note: 'New note' });
   assert.notEqual(next.notification, draft.notification);
 });
+
+test('只有提醒模板可使用新授权规则，不继承被覆盖的规则', () => {
+  const fresh = { revision: 'new', enabledAt: new Date().toISOString() };
+  for (const template of entryTemplates) {
+    const next = applyEntryTemplate(draft, template, 'Test', Date.now(), fresh);
+    assert.equal(next.notification, template === 'payday' ? fresh : undefined);
+  }
+});

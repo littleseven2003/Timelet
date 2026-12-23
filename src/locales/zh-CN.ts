@@ -111,6 +111,7 @@ export default {
   reminder: {
     pastSingle: '该时刻已过。请选择未来时间，或关闭通知后仅记录。',
     moveTomorrow: '改为明天同一时间',
+    recordOnlyTag: '仅记录',
     recordOnly: '仅记录（关闭通知）',
     recordOnlyHint: '仅记录，不会发送系统通知。',
     inFiveMinutes: '5 分钟后',
