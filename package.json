@@ -1,7 +1,7 @@
 {
   "name": "timelet",
   "private": true,
-  "version": "0.1.0",
+  "version": "0.3.2-beta.1",
   "description": "Timelet（时屿）：常驻系统托盘的倒计时工具",
   "type": "module",
   "scripts": {
