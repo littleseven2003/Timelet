@@ -120,7 +120,6 @@ export default {
     elapsedHint: '在起始日 {time} 提醒。已过去的正数日不会补发。',
     nextNotification: '下次通知 · {time}',
     lastNotification: '最近计划 · {time}',
-    requireDateTime: '请选择提醒日期与时刻。',
     repeatHint: '工作日为周一至周五。',
     countdownStages: '提前 7 / 1 天',
     countdownStagesHint:
@@ -266,7 +265,9 @@ export default {
     },
     nextOccurrence: '下次',
     fieldUnit: '显示单位',
-    saveHint: '填写名称并选择日期后即可保存',
+    missingName: '请填写名称',
+    missingDate: '请选择日期',
+    closeCalendar: '收起日历',
     quickToday: '今天',
     quickTomorrow: '明天',
     quickNextMonday: '下周一',

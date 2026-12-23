@@ -58,9 +58,9 @@ const original = {
 };
 const nameInput = ref<HTMLInputElement>();
 const dateButton = ref<HTMLButtonElement>();
-const calendarOpen = ref(
-  !draft.value.date || (props.isNew && draft.value.entryType === 'reminder'),
-);
+const calendarOpen = ref(false);
+const templatesOpen = ref(false);
+const nameTouched = ref(false);
 const templateHistory = ref<ReturnType<typeof templateSnapshot>[]>([]);
 const {
   permission,
@@ -207,9 +207,8 @@ const previewMeta = computed(() => {
 const scheduleIssue = computed(() => {
   if (draft.value.time != null && !validTime.value) return t('config.invalidTime');
   if (pastReminder.value) return t('reminder.pastSingle');
-  if (draft.value.entryType === 'reminder' && !validSchedule.value) {
-    return t('reminder.requireDateTime');
-  }
+  if (!isValidDate(draft.value.date)) return t('config.missingDate');
+  if (draft.value.entryType === 'reminder' && !validTime.value) return t('config.invalidTime');
   return '';
 });
 const notificationHint = computed(() => {
@@ -246,8 +245,9 @@ const dateLabel = computed(() => {
   return t(draft.value.repeat ? 'config.firstDate' : 'config.targetDate');
 });
 const saveIssue = computed(() => {
+  if (props.blocked) return t('common.loadError');
+  if (!draft.value.name.trim()) return t('config.missingName');
   if (scheduleIssue.value) return scheduleIssue.value;
-  if (!draft.value.name.trim() || !validSchedule.value) return t('config.saveHint');
   return missingGroup.value ? t('config.groupRemovedHint') : '';
 });
 const canSave = computed(
@@ -340,7 +340,6 @@ function changeType(type: string) {
     ) {
       draft.value.notification = newNotificationRule();
     }
-    calendarOpen.value = true;
   }
 }
 function toggleTime(enabled: boolean) {
@@ -352,10 +351,16 @@ function toggleTime(enabled: boolean) {
 }
 function chooseDate(date: string) {
   draft.value.date = date;
-  if (!draft.value.time) {
-    calendarOpen.value = false;
-    void nextTick(() => dateButton.value?.focus());
-  }
+  if (!draft.value.time) closeCalendar();
+}
+function onCalendarEscape(event: KeyboardEvent) {
+  if (!calendarOpen.value) return;
+  event.preventDefault();
+  closeCalendar();
+}
+function closeCalendar() {
+  calendarOpen.value = false;
+  void nextTick(() => dateButton.value?.focus());
 }
 function entryForSave(): Entry | undefined {
   const now = Date.now();
@@ -384,14 +389,22 @@ defineExpose({ canSave, entryForSave });
 </script>
 
 <template>
-  <form class="editor" @submit.prevent="submit">
-    <header>
-      <span class="eyebrow">TIMELET</span>
-      <h1>{{ t(isNew ? 'config.addEntry' : 'config.editEntry') }}</h1>
-    </header>
+  <form class="editor" @submit.prevent="submit" @keydown.esc="onCalendarEscape">
     <fieldset :disabled="busy || permissionBusy">
-      <div v-if="isNew" class="field">
-        <span id="entry-templates-label">{{ t('entryTemplates.label') }}</span>
+      <header>
+        <h1>{{ t(isNew ? 'config.addEntry' : 'config.editEntry') }}</h1>
+        <button
+          v-if="isNew"
+          id="entry-templates-label"
+          class="btn btn--quiet"
+          type="button"
+          :aria-expanded="templatesOpen"
+          @click="templatesOpen = !templatesOpen"
+        >
+          {{ t('entryTemplates.label') }} {{ templatesOpen ? '−' : '+' }}
+        </button>
+      </header>
+      <div v-if="templatesOpen" class="field">
         <div class="template-actions" role="group" aria-labelledby="entry-templates-label">
           <button
             v-for="template in entryTemplates"
@@ -412,8 +425,8 @@ defineExpose({ canSave, entryForSave });
           </button>
         </div>
       </div>
-      <div class="field">
-        <span id="type-label">{{ t('config.fieldType') }}</span
+      <div class="field type-field">
+        <span class="sr-only" id="type-label">{{ t('config.fieldType') }}</span
         ><SegmentedControl
           :model-value="draft.entryType"
           :options="types"
@@ -435,12 +448,23 @@ defineExpose({ canSave, entryForSave });
           class="text-input title-input"
           type="text"
           required
+          :aria-invalid="nameTouched && !draft.name.trim()"
+          @blur="nameTouched = true"
           maxlength="30"
           :placeholder="t('config.namePlaceholder')"
         />
+        <small v-if="nameTouched && !draft.name.trim()" class="field-hint">{{
+          t('config.missingName')
+        }}</small>
       </div>
       <div class="field">
-        <span id="date-label">{{ dateLabel }}</span>
+        <div class="date-heading">
+          <span id="date-label">{{ dateLabel }}</span>
+          <label v-if="draft.entryType !== 'reminder'" class="inline-field"
+            ><span>{{ t('config.includeTime') }}</span
+            ><ToggleSwitch :model-value="!!draft.time" @update:model-value="toggleTime"
+          /></label>
+        </div>
         <button
           ref="dateButton"
           type="button"
@@ -462,15 +486,17 @@ defineExpose({ canSave, entryForSave });
             :with-time="!!draft.time"
             :single-reminder="draft.entryType === 'reminder' && !draft.repeat"
             :past="draft.entryType === 'elapsed'"
+            @close="closeCalendar"
             @update:date="chooseDate"
             @update:time="draft.time = $event"
           />
         </div>
-        <label v-if="draft.entryType !== 'reminder'" class="inline-field"
-          ><span>{{ t('config.includeTime') }}</span
-          ><ToggleSwitch :model-value="!!draft.time" @update:model-value="toggleTime"
-        /></label>
-        <small v-if="scheduleIssue" class="field-hint" role="alert">{{ scheduleIssue }}</small>
+        <small
+          v-if="scheduleIssue && (draft.date || draft.name.trim())"
+          class="field-hint"
+          role="alert"
+          >{{ scheduleIssue }}</small
+        >
         <div v-if="pastReminder" class="template-actions past-actions">
           <button type="button" class="btn" @click="chooseDate(tomorrow(Date.now()))">
             {{ t('reminder.moveTomorrow') }}
@@ -492,7 +518,9 @@ defineExpose({ canSave, entryForSave });
         <small v-if="notificationOn && draft.repeat === 'workday'">{{
           t('reminder.repeatHint')
         }}</small
-        ><small v-else-if="!notificationOn">{{ t('config.repeatHint') }}</small>
+        ><small v-else-if="draft.repeat === 'monthly' || draft.repeat === 'yearly'">{{
+          t('config.repeatHint')
+        }}</small>
       </div>
       <div class="field notification-field">
         <label class="inline-field">
@@ -528,6 +556,31 @@ defineExpose({ canSave, entryForSave });
         <small v-else-if="authorized && draft.entryType === 'reminder' && !draft.notification">{{
           t('reminder.recordOnlyHint')
         }}</small>
+        <template v-if="notificationOn && draft.entryType === 'countdown'">
+          <label class="inline-field"
+            ><span>{{ t('reminder.countdownStages') }}</span
+            ><ToggleSwitch
+              :model-value="!!draft.notification?.countdownStages"
+              @update:model-value="setNotificationOption('countdownStages', $event)"
+          /></label>
+          <small class="option-hint">{{ t('reminder.countdownStagesHint') }}</small>
+        </template>
+        <template v-else-if="notificationOn && draft.entryType === 'elapsed'">
+          <label class="inline-field"
+            ><span>{{ t('reminder.anniversary') }}</span
+            ><ToggleSwitch
+              :model-value="!!draft.notification?.anniversary"
+              @update:model-value="setNotificationOption('anniversary', $event)"
+          /></label>
+          <small class="option-hint">{{ t('reminder.anniversaryHint') }}</small>
+          <label class="inline-field"
+            ><span>{{ t('reminder.hundredDays') }}</span
+            ><ToggleSwitch
+              :model-value="!!draft.notification?.hundredDays"
+              @update:model-value="setNotificationOption('hundredDays', $event)"
+          /></label>
+          <small class="option-hint">{{ t('reminder.hundredDaysHint') }}</small>
+        </template>
       </div>
       <div class="semantic-preview" aria-live="polite">
         <EntryTypeSymbol :type="draft.entryType" />
@@ -557,31 +610,6 @@ defineExpose({ canSave, entryForSave });
       </div>
       <details class="more">
         <summary>{{ t('config.showMore') }}</summary>
-        <template v-if="notificationOn && draft.entryType === 'countdown'">
-          <label class="inline-field"
-            ><span>{{ t('reminder.countdownStages') }}</span
-            ><ToggleSwitch
-              :model-value="!!draft.notification?.countdownStages"
-              @update:model-value="setNotificationOption('countdownStages', $event)"
-          /></label>
-          <small class="option-hint">{{ t('reminder.countdownStagesHint') }}</small>
-        </template>
-        <template v-else-if="notificationOn && draft.entryType === 'elapsed'">
-          <label class="inline-field"
-            ><span>{{ t('reminder.anniversary') }}</span
-            ><ToggleSwitch
-              :model-value="!!draft.notification?.anniversary"
-              @update:model-value="setNotificationOption('anniversary', $event)"
-          /></label>
-          <small class="option-hint">{{ t('reminder.anniversaryHint') }}</small>
-          <label class="inline-field"
-            ><span>{{ t('reminder.hundredDays') }}</span
-            ><ToggleSwitch
-              :model-value="!!draft.notification?.hundredDays"
-              @update:model-value="setNotificationOption('hundredDays', $event)"
-          /></label>
-          <small class="option-hint">{{ t('reminder.hundredDaysHint') }}</small>
-        </template>
         <div v-if="!draft.time" class="field">
           <span id="unit-label">{{ t('config.fieldUnit') }}</span
           ><SegmentedControl
@@ -645,12 +673,13 @@ defineExpose({ canSave, entryForSave });
               />
             </svg>
           </div>
+          <small v-if="missingGroup" class="field-hint">{{ t('config.groupRemovedHint') }}</small>
         </div>
       </details>
     </fieldset>
-    <p v-if="error" class="error-notice" role="alert">{{ error }}</p>
     <footer class="editor-actions">
-      <small>{{ saveIssue }}</small
+      <small v-if="error" role="alert" class="field-hint">{{ error }}</small>
+      <small v-else-if="saveIssue" role="status">{{ saveIssue }}</small
       ><button class="btn" type="button" :disabled="busy" @click="emit('cancel')">
         {{ t('config.cancel') }}</button
       ><button class="btn btn--primary" type="submit" :disabled="!canSave">
@@ -663,34 +692,46 @@ defineExpose({ canSave, entryForSave });
 <style scoped>
 .editor {
   max-width: var(--ts-content-width);
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+}
+header,
+.date-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
 }
 header {
-  margin-bottom: 22px;
+  margin-bottom: 10px;
 }
 h1 {
-  font-size: 24px;
+  font-size: 19px;
   font-weight: 500;
-  line-height: 30px;
-  letter-spacing: 0.04em;
-  margin: 8px 0 0;
-}
-.eyebrow {
-  display: block;
-  font-size: 11px;
-  line-height: 16px;
-  color: var(--ts-text-2);
+  line-height: 26px;
+  margin: 0;
 }
 fieldset {
-  border: 0;
-  padding: 0;
-  margin: 0;
+  flex: 1;
+  min-height: 0;
   min-width: 0;
+  overflow: auto;
+  border: 0;
+  padding: 4px 10px 12px;
+  margin: 0 -10px;
 }
 .field {
   display: grid;
-  gap: 7px;
-  margin-bottom: 18px;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 5px;
+  margin-bottom: 12px;
   font-size: 13px;
+}
+.date-heading .inline-field {
+  font-size: 12px;
+  padding: 0;
+  gap: 6px;
 }
 .field > span,
 .field > label {
@@ -746,7 +787,7 @@ fieldset {
   display: flex;
   gap: 14px;
   align-items: center;
-  padding: 16px;
+  padding: 10px 12px;
   background: var(--ts-focus);
   border: 1px solid var(--ts-line);
   border-radius: 10px 10px 20px 10px;
@@ -772,11 +813,11 @@ fieldset {
   line-height: 1.7;
 }
 .more {
-  margin-top: 18px;
+  margin-top: 8px;
   border-bottom: 1px solid var(--ts-line);
 }
 summary {
-  padding: 10px 0 18px;
+  padding: 10px 0;
   cursor: pointer;
   font-size: 12px;
   color: var(--ts-text-2);
@@ -794,27 +835,74 @@ summary {
 }
 .option-hint {
   display: block;
-  margin: 0 0 12px;
+  margin: 0 0 4px;
 }
 .editor-actions {
+  flex: none;
   display: flex;
-  flex-wrap: wrap;
+  justify-content: flex-end;
   align-items: center;
-  gap: 9px;
-  padding: 20px 0 6px;
+  gap: 8px;
+  padding-top: 10px;
+  border-top: 1px solid var(--ts-line);
+  background: var(--ts-surface);
 }
 .editor-actions small {
   flex: 1;
-  font-size: 10px;
-  min-width: 110px;
+  min-width: 0;
+  font-size: 12px;
+  line-height: 1.4;
   color: var(--ts-text-2);
+  overflow-wrap: anywhere;
+  overflow: auto;
+  max-height: 4.2em;
 }
-@media (max-width: 520px) {
+.editor .field-hint {
+  color: var(--ts-coral);
+}
+@media (max-width: 650px) {
   .editor-actions {
-    justify-content: flex-end;
+    flex-wrap: wrap;
   }
   .editor-actions small {
     flex-basis: 100%;
+  }
+  .editor-actions .btn,
+  header .btn {
+    padding-inline: 7px;
+  }
+  .field :deep(.seg__item) {
+    font-size: 12px;
+    padding-inline: 3px;
+    white-space: normal;
+  }
+  .frequency-field :deep(.seg__item) {
+    overflow-wrap: anywhere;
+  }
+  .type-field :deep(.seg__item) {
+    flex-direction: column;
+    font-size: 11px;
+    gap: 3px;
+  }
+  .type-field :deep(.seg),
+  .frequency-field :deep(.seg) {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .frequency-field :deep(.seg:has(:nth-child(4):last-child)) {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (max-width: 355px) {
+  h1 {
+    font-size: 16px;
+  }
+  header .btn {
+    font-size: 11px;
+  }
+  .type-field :deep(.seg__item) {
+    font-size: 10px;
+    padding-inline: 1px;
   }
 }
 </style>

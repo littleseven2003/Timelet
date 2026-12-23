@@ -123,7 +123,6 @@ export default {
       'Reminds you at {time} on the start date. Past start dates do not trigger notifications.',
     nextNotification: 'Next notification · {time}',
     lastNotification: 'Most recent scheduled time · {time}',
-    requireDateTime: 'Choose a reminder date and time.',
     repeatHint: 'Workdays are Monday through Friday.',
     countdownStages: '7 and 1 days early',
     countdownStagesHint:
@@ -277,7 +276,9 @@ export default {
     },
     nextOccurrence: 'Next',
     fieldUnit: 'Display unit',
-    saveHint: 'Enter a name and pick a date to save',
+    missingName: 'Enter a name',
+    missingDate: 'Choose a date',
+    closeCalendar: 'Done',
     quickToday: 'Today',
     quickTomorrow: 'Tomorrow',
     quickNextMonday: 'Next Mon',
