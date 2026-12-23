@@ -37,8 +37,7 @@ export default {
       past: 'Overdue',
       later: 'Later · Beyond 7 days',
     },
-    emptyTitle: 'No important dates yet.',
-    emptyHint: 'Open the settings window to add your first entry',
+    emptyTitle: 'Add a countdown, an elapsed day count or a reminder to see it here.',
     addEntry: 'Add Entry',
     createFirst: 'Create first entry',
     editEntry: 'Edit',
@@ -191,7 +190,16 @@ export default {
     },
     addEntry: 'New Entry',
     editEntry: 'Edit Entry',
-    emptyList: 'No important dates yet.',
+    emptyList: 'What would you like to track?',
+    examples: {
+      countdown: 'How long until my trip?',
+      elapsed: 'How many days since I started?',
+      reminder: 'Remind me at a specific time',
+    },
+    menuBarHint:
+      'After closing this window, click Timelet in the menu bar to open the quick panel.',
+    trayHint:
+      'After closing this window, click Timelet in the system tray to open the quick panel.',
     searchEmpty: 'No entries match the current filter.',
     archiveEmpty: 'No archived entries yet.',
     searchPlaceholder: 'Search entries',

@@ -138,7 +138,7 @@ function closeReminder(id: string) {
             t(entries.some((entry) => !entry.archived) ? 'panel.filteredEmpty' : 'panel.emptyTitle')
           }}
         </p>
-        <button class="btn" type="button" @click="openCreate">
+        <button class="btn btn--primary" type="button" :disabled="busy" @click="openCreate">
           {{ t(entries.some((entry) => !entry.archived) ? 'panel.addEntry' : 'panel.createFirst') }}
         </button>
       </div>
@@ -262,7 +262,7 @@ function closeReminder(id: string) {
   margin: 0;
 }
 .empty {
-  padding: 48px 10px;
+  padding: 32px 10px;
   text-align: center;
   font-size: 12px;
   color: var(--ts-text-2);
