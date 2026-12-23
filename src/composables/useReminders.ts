@@ -11,6 +11,7 @@ import {
   type SnoozeMinutes,
 } from '../api/entries';
 import type { Entry, Occurrence, ReminderPermission, ReminderSnapshot } from '../types/entry';
+import { canNotify } from '../utils/entryDraft';
 import { notificationIsTarget, type EntryTiming } from '../utils/entries';
 import {
   createMutationId,
@@ -31,6 +32,7 @@ const syncError = ref('');
 const actionError = ref('');
 const error = computed(() => actionError.value || loadError.value || syncError.value);
 const permissionError = ref('');
+const authorized = computed(() => canNotify(permission.value) && !permissionError.value);
 let snapshotRequest = 0;
 let permissionRequest = 0;
 let users = 0;
@@ -237,6 +239,7 @@ export function useReminders() {
   });
   return {
     snapshot,
+    authorized,
     permission,
     error,
     permissionError,

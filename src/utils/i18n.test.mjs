@@ -75,9 +75,12 @@ test('startup, local saves and remote settings sync update messages and document
   check('zh-CN', '界面语言');
   await state.persist({ language: 'en-US' });
   check('en', 'Language');
+  assert.equal(translations.i18n.global.t('config.entriesUnit', 1), '1 entry');
+  assert.equal(translations.i18n.global.t('config.entriesUnit', 2), '2 entries');
   resolvedLanguage = 'zh-CN';
   broadcast();
   await new Promise((resolve) => setTimeout(resolve, 0));
   check('zh-CN', '界面语言');
+  assert.equal(translations.i18n.global.t('config.entriesUnit', 2), '2 个条目');
   delete globalThis.document;
 });

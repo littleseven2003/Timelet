@@ -16,7 +16,7 @@ import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { getReminderHistory } from './api/entries';
 import type { Entry, EntryType, Occurrence } from './types/entry';
-import { canNotify, nextMorning } from './utils/entryDraft';
+import { newNotificationRule, nextMorning } from './utils/entryDraft';
 import { createDraft, useEntries } from './composables/useEntries';
 import { useClock } from './composables/useClock';
 import { useStructureClock } from './composables/useStructureClock';
@@ -33,7 +33,6 @@ import {
 import { subscribeNativeEvent } from './utils/appActivity';
 import { shouldAnnounceUpdate } from './utils/updater';
 import IslandAtmosphere from './components/IslandAtmosphere.vue';
-import FeaturedEntry from './components/FeaturedEntry.vue';
 import EntryRow from './components/EntryRow.vue';
 import ConfirmDialog from './components/ConfirmDialog.vue';
 import FeedbackToast from './components/FeedbackToast.vue';
@@ -74,8 +73,7 @@ const {
 const updater = useUpdater();
 const {
   snapshot: reminders,
-  permission,
-  permissionError,
+  authorized,
   error: reminderError,
   busy: reminderBusy,
   isCompleted,
@@ -96,6 +94,13 @@ const expanded = ref<string | null>(null);
 const actionError = ref('');
 const message = ref('');
 const messageId = ref(0);
+const showPanelHint = ref(false);
+const panelHintKey = /Mac/i.test(navigator.platform) ? 'config.menuBarHint' : 'config.trayHint';
+const examples = [
+  { type: 'countdown', label: 'config.typeCountdown' },
+  { type: 'elapsed', label: 'config.typeElapsed' },
+  { type: 'reminder', label: 'config.typeReminder' },
+] as const;
 const undo = ref<(() => Promise<void>) | null>(null);
 const editing = ref<Entry | null>(null);
 const editingNearIsle = ref(false);
@@ -259,14 +264,14 @@ const groups = computed(() => {
   return groupForConfig(list, structureNow.value, timingFor);
 });
 
-function focusEntry(id?: string) {
+function focusEntry(id?: string, preventScroll = false) {
   void nextTick(() => {
     const target = id
       ? Array.from(document.querySelectorAll<HTMLElement>('[data-entry-id]')).find(
           (el) => el.dataset.entryId === id,
         )
       : null;
-    (target ?? document.querySelector<HTMLElement>('[data-create]'))?.focus();
+    (target ?? document.querySelector<HTMLElement>('[data-create]'))?.focus({ preventScroll });
   });
 }
 function groupNameFor(entry: Entry) {
@@ -283,7 +288,21 @@ function switchView(next: typeof view.value) {
   expanded.value = null;
   resetContentScroll();
 }
+function entryActions(entry: Entry) {
+  return {
+    expand: () => toggleExpanded(entry.id),
+    completing: (operation: Promise<boolean>) => focusAfterCompletion(entry.id, operation),
+    edit: () => beginEdit(entry),
+    pin: () => togglePin(entry),
+    nearIsle: () => toggleNearIsle(entry),
+    archive: () => setArchived(entry, true),
+    restore: () => setArchived(entry, false),
+    duplicate: () => run(() => duplicate(entry.id, t('config.copySuffix')), t('config.copied')),
+    remove: () => askRemove(entry),
+  };
+}
 function toggleExpanded(id: string) {
+  showPanelHint.value = false;
   expanded.value = expanded.value === id ? null : id;
 }
 async function focusAfterCompletion(id: string, operation: Promise<boolean>) {
@@ -435,7 +454,7 @@ function selectGroup(id: string | null) {
     resetContentScroll();
   });
 }
-function beginEdit(entry?: Entry) {
+function beginEdit(entry?: Entry, initialType?: EntryType) {
   if (entry && editing.value?.id === entry.id) return;
   void loadEditor();
   leave(() => {
@@ -443,15 +462,12 @@ function beginEdit(entry?: Entry) {
     isNew.value = !entry;
     editing.value = entry ? { ...entry } : createDraft();
     if (!entry && selectedGroupId.value) editing.value.groupId = selectedGroupId.value;
-    if (!entry && (nav.value === 'elapsed' || nav.value === 'reminder')) {
-      editing.value.entryType = nav.value;
-      if (nav.value === 'reminder') {
+    const type = initialType ?? nav.value;
+    if (!entry && (type === 'elapsed' || type === 'reminder')) {
+      editing.value.entryType = type;
+      if (type === 'reminder') {
         Object.assign(editing.value, nextMorning(Date.now()));
-        if (!permissionError.value && canNotify(permission.value))
-          editing.value.notification = {
-            revision: crypto.randomUUID(),
-            enabledAt: new Date().toISOString(),
-          };
+        if (authorized.value) editing.value.notification = newNotificationRule();
       }
     }
     snapshot.value = JSON.stringify(editing.value);
@@ -468,22 +484,31 @@ function cancelEdit() {
   leave(() => {
     editing.value = null;
     actionError.value = '';
-    focusEntry(id);
+    if (showPanelHint.value) resetContentScroll();
+    focusEntry(id, showPanelHint.value);
   });
 }
-function persistEntry(entry: Entry) {
+async function persistEntry(entry: Entry) {
+  const first = isNew.value && !entries.value.length;
   const original = JSON.parse(snapshot.value) as Entry;
-  return upsert(entry, isNew.value ? undefined : original.updatedAt, editingNearIsle.value);
+  await upsert(entry, isNew.value ? undefined : original.updatedAt, editingNearIsle.value);
+  showPanelHint.value = first;
+  if (nav.value !== 'now' && nav.value !== entry.entryType) {
+    nav.value = entry.entryType;
+    expanded.value = null;
+  }
+  search.value = '';
+  if (selectedGroupId.value && entry.groupId !== selectedGroupId.value)
+    selectedGroupId.value = null;
 }
 async function save(entry: Entry) {
   if (busy.value || pendingDialog.value || dialogBusy.value) return;
-  if (await run(() => persistEntry(entry), t('common.saved'))) {
+  if (await run(() => persistEntry(entry))) {
     editing.value = null;
     undo.value = null;
-    search.value = '';
-    if (selectedGroupId.value && entry.groupId !== selectedGroupId.value)
-      selectedGroupId.value = null;
-    focusEntry(entry.id);
+    if (showPanelHint.value) resetContentScroll();
+    else showMessage(t('common.saved'));
+    focusEntry(entry.id, showPanelHint.value);
   }
 }
 async function togglePin(entry: Entry) {
@@ -735,7 +760,7 @@ onBeforeUnmount(() => {
             v-else
             :type="key"
           /><span>{{ t(`config.nav.${key}`) }}</span
-          ><small>{{ counts[key] }}</small>
+          ><small v-if="counts[key]">{{ counts[key] }}</small>
         </button>
       </nav>
       <nav
@@ -845,15 +870,17 @@ onBeforeUnmount(() => {
           v-if="isList"
           class="btn btn--primary"
           data-create
+          :aria-label="t('config.addEntry')"
+          :title="t('config.addEntry')"
           type="button"
           :disabled="busy || !loaded || !!error"
           @click="beginEdit()"
         >
-          <InterfaceSymbol name="plus" />{{ t('config.addEntry') }}
+          <InterfaceSymbol name="plus" /><span>{{ t('config.addEntry') }}</span>
         </button>
       </header>
       <div v-if="!editing && isList && !orderDraft" class="list-toolbar">
-        <label class="search"
+        <label v-if="entries.length || search" class="search"
           ><InterfaceSymbol name="search" /><input
             v-model="search"
             :aria-label="t('config.searchPlaceholder')"
@@ -868,7 +895,12 @@ onBeforeUnmount(() => {
           :disabled="busy || !loaded || !!error || !!pendingDialog"
           @select="selectGroup"
         />
-        <div class="view-switch" role="group" :aria-label="t('config.timeline.view')">
+        <div
+          v-if="entries.length"
+          class="view-switch"
+          role="group"
+          :aria-label="t('config.timeline.view')"
+        >
           <button
             v-for="option in ['list', 'timeline'] as const"
             :key="option"
@@ -901,6 +933,13 @@ onBeforeUnmount(() => {
         />
         <p v-else-if="editing" class="empty" role="status">{{ t('common.loading') }}</p>
         <template v-else-if="isList">
+          <FeedbackToast
+            v-if="showPanelHint && entries.length"
+            class="panel-hint"
+            :message="t(panelHintKey)"
+            persistent
+            @dismiss="showPanelHint = false"
+          />
           <template v-if="orderDraft">
             <p class="order-hint">{{ t('config.orderHint') }}</p>
             <ol class="order-list">
@@ -955,19 +994,19 @@ onBeforeUnmount(() => {
             </div>
           </template>
           <template v-else>
-            <FeaturedEntry
+            <EntryRow
               v-if="featured"
+              featured
+              near-isle
+              :group-name="groupNameFor(featured)"
               :entry="featured"
               :now="now"
               :expanded="expanded === featured.id"
               :disabled="busy || !!error"
-              @expand="toggleExpanded(featured.id)"
-              @completing="focusAfterCompletion(featured.id, $event)"
-              @edit="beginEdit"
+              v-on="entryActions(featured)"
             />
             <p v-if="!loaded && !error" class="empty" role="status">{{ t('common.loading') }}</p>
             <div v-else-if="loaded && !filtered.length && !error" class="empty">
-              <InterfaceSymbol name="now" />
               <p>{{ emptyText }}</p>
               <button v-if="search.trim()" class="btn" type="button" @click="search = ''">
                 {{ t('config.clearSearch') }}</button
@@ -977,16 +1016,24 @@ onBeforeUnmount(() => {
                 type="button"
                 @click="selectGroup(null)"
               >
-                {{ t('config.clearGroupFilter') }}</button
-              ><button
-                v-else-if="nav !== 'archive'"
-                class="btn"
-                type="button"
-                :disabled="!!error"
-                @click="beginEdit()"
-              >
-                {{ t('panel.createFirst') }}
+                {{ t('config.clearGroupFilter') }}
               </button>
+              <div v-else-if="nav !== 'archive'" class="examples">
+                <button
+                  v-for="{ type, label } in examples"
+                  :key="type"
+                  class="btn"
+                  type="button"
+                  :disabled="busy"
+                  @click="beginEdit(undefined, type)"
+                >
+                  <EntryTypeSymbol :type="type" />
+                  <span
+                    >{{ t(`config.examples.${type}`) }}<small>{{ t(label) }}</small></span
+                  >
+                  <InterfaceSymbol name="arrow" />
+                </button>
+              </div>
             </div>
             <TimelineView v-if="view === 'timeline'" :entries="filtered" :now="now">
               <template #default="{ entry }">
@@ -998,17 +1045,7 @@ onBeforeUnmount(() => {
                   :near-isle="nearIsleEntryId === entry.id"
                   :group-name="groupNameFor(entry)"
                   :disabled="busy || !!error"
-                  @expand="toggleExpanded(entry.id)"
-                  @completing="focusAfterCompletion(entry.id, $event)"
-                  @edit="beginEdit(entry)"
-                  @pin="togglePin(entry)"
-                  @near-isle="toggleNearIsle(entry)"
-                  @archive="setArchived(entry, true)"
-                  @restore="setArchived(entry, false)"
-                  @duplicate="
-                    run(() => duplicate(entry.id, t('config.copySuffix')), t('config.copied'))
-                  "
-                  @remove="askRemove(entry)"
+                  v-on="entryActions(entry)"
                 />
               </template>
             </TimelineView>
@@ -1025,24 +1062,14 @@ onBeforeUnmount(() => {
                     :near-isle="nearIsleEntryId === entry.id"
                     :group-name="groupNameFor(entry)"
                     :disabled="busy || !!error"
-                    @expand="toggleExpanded(entry.id)"
-                    @completing="focusAfterCompletion(entry.id, $event)"
-                    @edit="beginEdit(entry)"
-                    @pin="togglePin(entry)"
-                    @near-isle="toggleNearIsle(entry)"
-                    @archive="setArchived(entry, true)"
-                    @restore="setArchived(entry, false)"
-                    @duplicate="
-                      run(() => duplicate(entry.id, t('config.copySuffix')), t('config.copied'))
-                    "
-                    @remove="askRemove(entry)"
+                    v-on="entryActions(entry)"
                   />
                 </ul>
               </section>
             </template>
           </template>
-          <footer v-if="loaded" class="list-count">
-            <span>{{ filtered.length }} {{ t('config.entriesUnit') }}</span>
+          <footer v-if="loaded && filtered.length" class="list-count">
+            <span>{{ t('config.entriesUnit', filtered.length) }}</span>
             <span v-if="!orderDraft && canOrder" class="list-count__actions">
               <button
                 class="btn btn--quiet list-count__btn"
@@ -1377,14 +1404,35 @@ nav {
 }
 .empty {
   text-align: center;
-  padding: max(50px, 35dvh - 146px) 10px 50px;
+  padding: clamp(0px, 15dvh - 70px, 60px) 4px 8px;
   color: var(--ts-text-2);
   font-size: 13px;
 }
-.empty svg {
-  width: 50px;
-  height: 50px;
-  opacity: 0.6;
+.examples {
+  display: grid;
+  gap: 8px;
+  max-width: 360px;
+  margin: auto;
+}
+.examples .btn {
+  gap: 12px;
+  padding: 10px 12px;
+  text-align: left;
+  color: var(--ts-blue);
+}
+.examples span {
+  display: grid;
+  gap: 3px;
+  flex: 1;
+  color: var(--ts-text);
+  font-size: 13px;
+}
+.examples small {
+  color: var(--ts-text-2);
+}
+.panel-hint {
+  margin: 4px auto 12px;
+  box-shadow: none;
 }
 .order-list {
   list-style: none;
@@ -1455,6 +1503,16 @@ nav {
   }
 }
 @media (max-width: 480px) {
+  .page-header .btn span {
+    display: none;
+  }
+  .page-header .btn {
+    padding: 7px;
+  }
+  .page-header h1 {
+    font-size: 20px;
+    margin-top: 2px;
+  }
   .nav-item:lang(en) svg {
     display: none;
   }
@@ -1482,6 +1540,22 @@ nav {
   }
   .main-content {
     padding-inline: 12px;
+  }
+}
+@media (max-width: 360px) {
+  .examples .btn {
+    padding: 6px;
+    gap: 6px;
+  }
+  .examples span {
+    font-size: 12px;
+  }
+  .view-switch__option {
+    font-size: 11px;
+    padding-inline: 5px;
+  }
+  .entry-group {
+    margin-top: 12px;
   }
 }
 .workspace--overlay {

@@ -9,9 +9,11 @@ import {
   formatEntryScheduleMeta,
   formatEntryText,
   isExpiredCountdown,
+  reminderStatusKey,
 } from '../utils/entries';
 import EntryTypeSymbol from './EntryTypeSymbol.vue';
 import InterfaceSymbol from './InterfaceSymbol.vue';
+import FeaturedEntry from './FeaturedEntry.vue';
 import ReminderActions from './ReminderActions.vue';
 const props = defineProps<{
   entry: Entry;
@@ -20,6 +22,7 @@ const props = defineProps<{
   compact?: boolean;
   disabled?: boolean;
   nearIsle?: boolean;
+  featured?: boolean;
   groupName?: string;
 }>();
 defineEmits<{
@@ -53,17 +56,33 @@ const fullMeta = computed(
 );
 const expired = computed(() => isExpiredCountdown(props.entry, props.now, timing.value));
 const status = computed(() => {
-  if (!pending.value) return '';
-  if (pending.value.delivery === 'failed' || pending.value.delivery === 'needsConfirmation') {
-    return t(`reminder.delivery.${pending.value.delivery}`);
-  }
-  return t('reminder.pending');
+  const key = reminderStatusKey(props.entry, pending.value);
+  return key ? t(key) : '';
 });
 </script>
 
 <template>
-  <li class="entry-row" :class="{ compact, expanded }">
+  <component
+    :is="featured ? 'article' : 'li'"
+    class="entry-row"
+    :class="{ compact, expanded, featured }"
+  >
+    <FeaturedEntry
+      v-if="featured"
+      :entry="entry"
+      :now="now"
+      :timing="timing"
+      :expired="expired"
+      :status="status"
+      :text="text"
+      :compact-text="compactText"
+      :meta="compact ? compactMeta : fullMeta"
+      :compact="compact"
+      :expanded="expanded"
+      @expand="$emit('expand')"
+    />
     <button
+      v-else
       class="entry-row__summary"
       type="button"
       :data-entry-id="entry.id"
@@ -83,8 +102,7 @@ const status = computed(() => {
           ><span v-if="nearIsle" class="near-isle-tag">{{ t('config.nearIsleTag') }}</span></span
         >
         <span class="entry-row__meta">
-          {{ compact ? compactMeta : fullMeta }}
-          <template v-if="status"> · {{ status }}</template>
+          <strong v-if="status">{{ status }} · </strong>{{ compact ? compactMeta : fullMeta }}
         </span>
       </span>
       <span class="entry-row__value" :class="{ expired, elapsed: entry.entryType === 'elapsed' }">
@@ -132,8 +150,11 @@ const status = computed(() => {
           </button>
         </template>
       </div>
+      <p v-if="!entry.archived && !compact" class="entry-row__hint">
+        {{ t('config.nearIsleHint') }} {{ t('config.pinHint') }}
+      </p>
     </div>
-  </li>
+  </component>
 </template>
 
 <style scoped>
@@ -141,6 +162,7 @@ const status = computed(() => {
   list-style: none;
   border-bottom: 1px solid var(--ts-line);
 }
+.entry-row.featured:not(.expanded),
 .entry-row:last-child {
   border-bottom: 0;
 }
@@ -227,6 +249,12 @@ const status = computed(() => {
   padding-top: 8px;
   border-top: 1px solid var(--ts-line);
 }
+.entry-row__hint {
+  color: var(--ts-text-2);
+  margin: 6px 0;
+  font-size: 11px;
+  line-height: 1.5;
+}
 .entry-row__note {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
@@ -242,6 +270,10 @@ const status = computed(() => {
 .compact .entry-row__detail {
   margin: 0 8px 8px 30px;
   padding-top: 6px;
+}
+.featured .entry-row__detail {
+  margin: 0 10px 9px;
+  border-top: 0;
 }
 .compact .entry-row__summary {
   display: grid;
@@ -293,6 +325,24 @@ const status = computed(() => {
 @media (max-width: 420px) {
   .entry-row__value {
     font-size: 16px;
+  }
+  .entry-row:not(.compact) .entry-row__summary {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    gap: 4px 7px;
+    padding: 10px 4px;
+  }
+  .entry-row:not(.compact) .entry-row__body {
+    display: contents;
+  }
+  .entry-row:not(.compact) .entry-row__meta {
+    grid-column: 2 / -1;
+    overflow-wrap: anywhere;
+  }
+  .entry-row:not(.compact) .entry-row__value {
+    grid-area: 1 / 3;
+    max-width: 105px;
+    overflow-wrap: anywhere;
   }
 }
 </style>

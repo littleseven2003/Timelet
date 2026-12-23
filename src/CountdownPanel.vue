@@ -10,7 +10,6 @@ import { useReminders } from './composables/useReminders';
 import { panelSelection, nextStructureBoundary } from './utils/entries';
 import type { Entry } from './types/entry';
 import FeedbackToast from './components/FeedbackToast.vue';
-import FeaturedEntry from './components/FeaturedEntry.vue';
 import EntryRow from './components/EntryRow.vue';
 import IslandAtmosphere from './components/IslandAtmosphere.vue';
 import InterfaceSymbol from './components/InterfaceSymbol.vue';
@@ -138,12 +137,14 @@ function closeReminder(id: string) {
             t(entries.some((entry) => !entry.archived) ? 'panel.filteredEmpty' : 'panel.emptyTitle')
           }}
         </p>
-        <button class="btn" type="button" @click="openCreate">
+        <button class="btn btn--primary" type="button" :disabled="busy" @click="openCreate">
           {{ t(entries.some((entry) => !entry.archived) ? 'panel.addEntry' : 'panel.createFirst') }}
         </button>
       </div>
-      <FeaturedEntry
+      <EntryRow
         v-if="selection.featured"
+        featured
+        near-isle
         :entry="selection.featured"
         :now="now"
         :expanded="expanded === selection.featured.id"
@@ -151,7 +152,9 @@ function closeReminder(id: string) {
         compact
         @expand="toggleExpanded(selection.featured.id)"
         @completing="focusAfterCompletion(selection.featured.id, $event)"
-        @edit="openEdit"
+        @edit="openEdit(selection.featured)"
+        @pin="pin(selection.featured)"
+        @near-isle="toggleNearIsle(selection.featured)"
       />
       <section v-for="group in selection.groups" :key="group.key" class="panel-group">
         <h2>{{ t(`panel.sections.${group.key}`) }}</h2>
@@ -262,7 +265,7 @@ function closeReminder(id: string) {
   margin: 0;
 }
 .empty {
-  padding: 48px 10px;
+  padding: 32px 10px;
   text-align: center;
   font-size: 12px;
   color: var(--ts-text-2);

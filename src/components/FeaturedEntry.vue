@@ -2,47 +2,29 @@
 import { computed } from 'vue';
 import { useI18n } from 'vue-i18n';
 import type { Entry } from '../types/entry';
-import { useReminders } from '../composables/useReminders';
-import ReminderActions from './ReminderActions.vue';
-import {
-  entryProgress,
-  formatCompactEntryMeta,
-  formatCompactEntryText,
-  formatEntryScheduleMeta,
-  formatEntryText,
-  isExpiredCountdown,
-} from '../utils/entries';
+import { entryProgress, type EntryTiming } from '../utils/entries';
 const props = defineProps<{
   entry: Entry;
   now: number;
+  timing?: EntryTiming;
   compact?: boolean;
   expanded?: boolean;
-  disabled?: boolean;
+  expired: boolean;
+  status: string;
+  text: string;
+  compactText: string;
+  meta: string;
 }>();
-defineEmits<{ edit: [entry: Entry]; expand: []; completing: [operation: Promise<boolean>] }>();
+defineEmits<{ expand: [] }>();
 const { t } = useI18n();
-const { pendingFor, timingFor } = useReminders();
-const pending = computed(() => pendingFor(props.entry));
-const timing = computed(() => timingFor(props.entry));
-const progress = computed(() => entryProgress(props.entry, props.now, timing.value));
+const action = computed(() => t(props.expanded ? 'config.collapse' : 'config.moreActions'));
+const progress = computed(() => entryProgress(props.entry, props.now, props.timing));
 const dot = computed(() => {
   const angle = ((135 + (progress.value?.progress ?? 0) * 270) * Math.PI) / 180;
   return { x: 70 + 55 * Math.cos(angle), y: 65 + 55 * Math.sin(angle) };
 });
-const text = computed(() => formatEntryText(props.entry, props.now, t, timing.value));
-const compactText = computed(() => formatCompactEntryText(props.entry, props.now, t, timing.value));
-const compactMeta = computed(() => formatCompactEntryMeta(props.entry, props.now, t, timing.value));
-const fullMeta = computed(() => formatEntryScheduleMeta(props.entry, props.now, t, timing.value));
-const expired = computed(() => isExpiredCountdown(props.entry, props.now, timing.value));
-const status = computed(() => {
-  if (!pending.value) return '';
-  if (pending.value.delivery === 'failed' || pending.value.delivery === 'needsConfirmation') {
-    return t(`reminder.delivery.${pending.value.delivery}`);
-  }
-  return t('reminder.pending');
-});
 const arcValueParts = computed(() => {
-  const value = compactText.value.trim();
+  const value = props.compactText.trim();
   const spaced = value.match(/^(\S+)\s+(.+)$/);
   if (spaced) return { primary: spaced[1], secondary: spaced[2] };
   const compact = value.match(/^(.+?\D)(\d.+)$/u);
@@ -63,18 +45,20 @@ const arcValueParts = computed(() => {
     }"
     type="button"
     :data-entry-id="entry.id"
-    :aria-label="[entry.name, text, status].filter(Boolean).join(' · ')"
-    :aria-expanded="pending ? !!expanded : undefined"
-    :aria-controls="pending ? `featured-detail-${entry.id}` : undefined"
-    :title="compact ? `${entry.name} · ${compactMeta} · ${text}` : undefined"
-    @click="pending ? $emit('expand') : $emit('edit', entry)"
+    :aria-label="
+      [t('config.featuredLabel'), entry.name, text, status, action].filter(Boolean).join(' · ')
+    "
+    :aria-expanded="!!expanded"
+    :aria-controls="`detail-${entry.id}`"
+    :title="compact ? `${entry.name} · ${meta} · ${text}` : undefined"
+    @click="$emit('expand')"
+    @contextmenu.prevent="$emit('expand')"
   >
     <div class="feature__copy">
-      <span class="feature__eyebrow">{{ t('config.featuredLabel') }}</span>
+      <span class="feature__eyebrow">{{ t('config.featuredLabel') }} · {{ action }}</span>
       <strong class="feature__name">{{ entry.name }}</strong>
       <span class="feature__date">
-        {{ compact ? compactMeta : fullMeta }}
-        <template v-if="status"> · {{ status }}</template>
+        <strong v-if="status">{{ status }} · </strong>{{ meta }}
       </span>
     </div>
     <template v-if="compact">
@@ -113,33 +97,9 @@ const arcValueParts = computed(() => {
       t('config.progressRange', { start: progress.start, end: progress.end })
     }}</span>
   </button>
-  <div
-    v-if="pending && expanded"
-    :id="`featured-detail-${entry.id}`"
-    class="feature__detail"
-    :class="{ compact }"
-  >
-    <ReminderActions
-      :entry="entry"
-      :occurrence="pending"
-      :disabled="disabled"
-      @completing="$emit('completing', $event)"
-    />
-    <div class="entry-actions">
-      <button type="button" :disabled="disabled" @click="$emit('edit', entry)">
-        {{ t('config.edit') }}
-      </button>
-    </div>
-  </div>
 </template>
 
 <style scoped>
-.feature__detail {
-  padding: 2px 9px 13px 26px;
-}
-.feature__detail.compact {
-  padding: 2px 9px 13px 14px;
-}
 .feature {
   position: relative;
   width: 100%;
@@ -183,7 +143,7 @@ const arcValueParts = computed(() => {
 .feature__eyebrow {
   color: var(--ts-text-2);
   font-size: 10px;
-  letter-spacing: 0.12em;
+  letter-spacing: 0.04em;
 }
 .feature__name {
   font-size: 18px;
@@ -384,9 +344,6 @@ const arcValueParts = computed(() => {
   }
   .feature__standalone-value {
     font-size: 23px;
-  }
-  .feature__detail {
-    padding-inline-start: 14px;
   }
 }
 </style>

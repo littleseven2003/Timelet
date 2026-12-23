@@ -19,6 +19,7 @@ const props = defineProps<{
 }>();
 
 const emit = defineEmits<{
+  (e: 'close'): void;
   (e: 'update:date', value: string): void;
   (e: 'update:time', value: string): void;
 }>();
@@ -466,6 +467,9 @@ function setNow() {
       <button class="picker__now" type="button" @click="setNow">
         {{ t(singleReminder ? 'reminder.inFiveMinutes' : 'config.timeNow') }}
       </button>
+      <button type="button" class="btn picker__done" @click="emit('close')">
+        {{ t('config.closeCalendar') }}
+      </button>
     </div>
   </div>
 </template>
@@ -698,6 +702,25 @@ function setNow() {
 .tstep__value:focus-visible {
   background-color: var(--ts-focus);
   outline-offset: -2px;
+}
+
+.picker__done {
+  margin-left: auto;
+  color: var(--ts-blue);
+}
+@media (max-width: 420px) {
+  .picker {
+    padding: 7px;
+  }
+  .picker__weekday {
+    font-size: 10px;
+  }
+  .picker__chip {
+    font-size: 11px;
+  }
+  .picker__ym-button {
+    padding-inline: 3px;
+  }
 }
 
 .picker__colon {
