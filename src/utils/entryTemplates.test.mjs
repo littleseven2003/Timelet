@@ -12,7 +12,7 @@ function compile(file, dependency) {
   return `data:text/javascript,${encodeURIComponent(outputText)}`;
 }
 
-const { applyEntryTemplate, canEnableTemplateNotification, entryTemplates } = await import(
+const { applyEntryTemplate, entryTemplates } = await import(
   compile('./entryTemplates.ts', compile('./entries.ts'))
 );
 const draft = Object.freeze({
@@ -70,26 +70,4 @@ test('发薪提醒从下一个每月 1 日 09:00 开始', () => {
     assert.equal(next.time, '09:00');
     assert.equal(next.repeat, 'monthly');
   }
-});
-
-for (const [authorization, expected] of [
-  ['authorized', true],
-  ['provisional', true],
-  ['notDetermined', false],
-  ['denied', false],
-  ['unsupported', false],
-  ['unknown', false],
-]) {
-  test(`手动开启模板草稿通知时检查系统授权（${authorization}）`, async () => {
-    assert.equal(await canEnableTemplateNotification(async () => ({ authorization })), expected);
-  });
-}
-
-test('无法读取权限时模板草稿通知保持关闭', async () => {
-  assert.equal(
-    await canEnableTemplateNotification(async () => {
-      throw new Error('Permission unavailable');
-    }),
-    false,
-  );
 });

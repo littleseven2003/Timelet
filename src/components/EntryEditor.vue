@@ -8,7 +8,9 @@ import type {
   ReminderSchedule,
   ScheduledTime,
 } from '../types/entry';
-import { getReminderPermission, previewReminder } from '../api/entries';
+import { useReminders } from '../composables/useReminders';
+import { canNotify, nextMorning, tomorrow, isPastSingleReminder } from '../utils/entryDraft';
+import { previewReminder } from '../api/entries';
 import {
   formatEntryScheduleMeta,
   formatEntryText,
@@ -16,12 +18,7 @@ import {
   parseLocalDate,
   notificationIsTarget,
 } from '../utils/entries';
-import {
-  applyEntryTemplate,
-  canEnableTemplateNotification,
-  entryTemplates,
-  type EntryTemplate,
-} from '../utils/entryTemplates';
+import { applyEntryTemplate, entryTemplates, type EntryTemplate } from '../utils/entryTemplates';
 import DateTimePicker from './DateTimePicker.vue';
 import EntryTypeSymbol from './EntryTypeSymbol.vue';
 import SegmentedControl from './SegmentedControl.vue';
@@ -56,11 +53,27 @@ const original = {
 };
 const nameInput = ref<HTMLInputElement>();
 const dateButton = ref<HTMLButtonElement>();
-const calendarOpen = ref(!draft.value.date);
-const validation = ref('');
+const calendarOpen = ref(
+  !draft.value.date || (props.isNew && draft.value.entryType === 'reminder'),
+);
 const appliedTemplate = ref<EntryTemplate>();
-const checkingPermission = ref(false);
-const permissionRequired = ref(false);
+const {
+  permission,
+  permissionBusy,
+  permissionError,
+  requestPermission,
+  openNotificationSettings,
+  refreshPermission,
+} = useReminders();
+const authorized = computed(() => canNotify(permission.value) && !permissionError.value);
+const isMac = /Mac/i.test(navigator.platform);
+const permissionText = computed(() => {
+  if (permissionError.value) return t('reminder.permissionReadFailed');
+  if (!permission.value) return t('common.loading');
+  if (!permission.value.supported)
+    return t(isMac ? 'reminder.permission.unbundled' : 'reminder.permission.unsupported');
+  return t('reminder.permission.' + permission.value.authorization);
+});
 const missingGroup = computed(
   () => !!draft.value.groupId && !props.groups.some((group) => group.id === draft.value.groupId),
 );
@@ -74,7 +87,7 @@ const schedule = ref<ReminderSchedule | null>(null);
 const previewError = ref('');
 const previewLoading = ref(false);
 const previewAttempt = ref(0);
-const notificationOn = computed(() => !!draft.value.notification);
+const notificationOn = computed(() => authorized.value && !!draft.value.notification);
 const renewRule = computed(() => {
   const entry = draft.value;
   return (
@@ -89,6 +102,10 @@ const renewRule = computed(() => {
     !!entry.notification?.hundredDays !== original.notificationOptions.hundredDays
   );
 });
+// 仅在新建或修改计划时拦截，允许给已处理的旧提醒编辑名称和备注。
+const pastReminder = computed(
+  () => validSchedule.value && renewRule.value && isPastSingleReminder(draft.value, props.now),
+);
 const previewInputs = computed(() => {
   const { id, entryType, date, time, repeat, notification, archived, createdAt, updatedAt } =
     draft.value;
@@ -108,15 +125,15 @@ const previewInputs = computed(() => {
 });
 const previewMinute = computed(() => Math.floor(props.now / 60_000));
 watch(
-  [previewInputs, previewMinute, previewAttempt],
-  async ([entry], _, onCleanup) => {
+  [previewInputs, previewMinute, previewAttempt, notificationOn, pastReminder],
+  async (_, __, onCleanup) => {
     let current = true;
     onCleanup(() => {
       current = false;
     });
     schedule.value = null;
     previewError.value = '';
-    previewLoading.value = validSchedule.value && !!entry.notification;
+    previewLoading.value = validSchedule.value && notificationOn.value && !pastReminder.value;
     if (!previewLoading.value) return;
     try {
       // 预览与后台调度共用同一份 Rust 日历计算；计划变化时以新的启用时间
@@ -170,7 +187,9 @@ function scheduledMomentText(value: ScheduledTime): string {
   return `${scheduledDateText(value)} ${scheduledTimeText(value)}`;
 }
 
-const preview = computed(() => formatEntryText(draft.value, props.now, t, nextTiming.value));
+const preview = computed(() =>
+  validSchedule.value ? formatEntryText(draft.value, props.now, t, nextTiming.value) : '',
+);
 const previewMeta = computed(() => {
   if (!validSchedule.value) return '';
   if (draft.value.entryType === 'reminder') {
@@ -181,14 +200,15 @@ const previewMeta = computed(() => {
   return formatEntryScheduleMeta(draft.value, props.now, t, nextTiming.value);
 });
 const scheduleIssue = computed(() => {
+  if (draft.value.time != null && !validTime.value) return t('config.invalidTime');
+  if (pastReminder.value) return t('reminder.pastSingle');
   if (draft.value.entryType === 'reminder' && !validSchedule.value) {
     return t('reminder.requireDateTime');
   }
-  if (draft.value.time != null && !validTime.value) return t('config.invalidTime');
   return '';
 });
 const notificationHint = computed(() => {
-  if (!notificationOn.value) return '';
+  if (!notificationOn.value || !validSchedule.value || pastReminder.value) return '';
   if (draft.value.entryType === 'elapsed') {
     return t('reminder.elapsedHint', { time: draft.value.time ?? '09:00' });
   }
@@ -221,16 +241,16 @@ const dateLabel = computed(() => {
   return t(draft.value.repeat ? 'config.firstDate' : 'config.targetDate');
 });
 const saveIssue = computed(() => {
-  if (!draft.value.name.trim() || !validSchedule.value)
-    return scheduleIssue.value || t('config.saveHint');
+  if (scheduleIssue.value) return scheduleIssue.value;
+  if (!draft.value.name.trim() || !validSchedule.value) return t('config.saveHint');
   return missingGroup.value ? t('config.groupRemovedHint') : '';
 });
 const canSave = computed(
-  () => !props.busy && !props.blocked && !checkingPermission.value && !saveIssue.value,
+  () => !props.busy && !props.blocked && !permissionBusy.value && !saveIssue.value,
 );
 
-function newNotificationRule() {
-  return { revision: crypto.randomUUID(), enabledAt: new Date().toISOString() };
+function newNotificationRule(now = Date.now()) {
+  return { revision: crypto.randomUUID(), enabledAt: new Date(now).toISOString() };
 }
 
 type NotificationOption = 'countdownStages' | 'anniversary' | 'hundredDays';
@@ -267,21 +287,13 @@ function applyTemplate(template: EntryTemplate) {
     props.now,
   );
   appliedTemplate.value = template;
-  permissionRequired.value = false;
-  validation.value = '';
   calendarOpen.value = false;
 }
 
-async function toggleNotification(enabled: boolean) {
+function toggleNotification(enabled: boolean) {
   if (enabled) {
-    const entry = draft.value;
-    if (appliedTemplate.value) {
-      checkingPermission.value = true;
-      permissionRequired.value = !(await canEnableTemplateNotification(getReminderPermission));
-      checkingPermission.value = false;
-      if (permissionRequired.value) return;
-    }
-    entry.notification = newNotificationRule();
+    if (authorized.value && !draft.value.notification)
+      draft.value.notification = newNotificationRule();
     return;
   }
   // 关闭一个原本已启用的规则时写 null；原本就没有规则时恢复为空，
@@ -296,7 +308,6 @@ function changeRepeat(value: string) {
 function changeGroup(event: Event) {
   const value = (event.target as HTMLSelectElement).value;
   draft.value.groupId = value || undefined;
-  validation.value = '';
 }
 
 function changeType(type: string) {
@@ -305,9 +316,12 @@ function changeType(type: string) {
   if (type === 'elapsed') draft.value.repeat = undefined;
   clearNotificationOptions(type as Entry['entryType']);
   if (type === 'reminder') {
-    if (!validTime.value) draft.value.time = '09:00';
+    if (props.isNew && !draft.value.date && !draft.value.time)
+      Object.assign(draft.value, nextMorning(Date.now()));
+    if (!draft.value.time) draft.value.time = '09:00';
     // 新建或从其他类型切换为提醒时默认开启；编辑既有提醒时尊重其已保存的开关。
     if (
+      authorized.value &&
       !appliedTemplate.value &&
       !draft.value.notification &&
       (props.isNew || original.entryType !== 'reminder')
@@ -332,7 +346,8 @@ function chooseDate(date: string) {
   }
 }
 function entryForSave(): Entry | undefined {
-  if (!canSave.value) return;
+  const now = Date.now();
+  if (!canSave.value || (renewRule.value && isPastSingleReminder(draft.value, now))) return;
   return {
     ...draft.value,
     name: draft.value.name.trim(),
@@ -343,14 +358,13 @@ function entryForSave(): Entry | undefined {
         : undefined,
     notification:
       draft.value.notification && renewRule.value
-        ? { ...draft.value.notification, ...newNotificationRule() }
+        ? { ...draft.value.notification, ...newNotificationRule(now) }
         : draft.value.notification,
     updatedAt: new Date().toISOString(),
   };
 }
 function submit() {
   const entry = entryForSave();
-  validation.value = saveIssue.value;
   if (entry) emit('save', entry);
 }
 onMounted(() => nameInput.value?.focus());
@@ -363,7 +377,7 @@ defineExpose({ canSave, entryForSave });
       <span class="eyebrow">TIMELET</span>
       <h1>{{ t(isNew ? 'config.addEntry' : 'config.editEntry') }}</h1>
     </header>
-    <fieldset :disabled="busy || checkingPermission">
+    <fieldset :disabled="busy || permissionBusy">
       <div v-if="isNew" class="field">
         <span id="entry-templates-label">{{ t('entryTemplates.label') }}</span>
         <div class="template-actions" role="group" aria-labelledby="entry-templates-label">
@@ -426,6 +440,7 @@ defineExpose({ canSave, entryForSave });
             :date="draft.date"
             :time="draft.time ?? null"
             :with-time="!!draft.time"
+            :single-reminder="draft.entryType === 'reminder' && !draft.repeat"
             :past="draft.entryType === 'elapsed'"
             @update:date="chooseDate"
             @update:time="draft.time = $event"
@@ -435,7 +450,15 @@ defineExpose({ canSave, entryForSave });
           ><span>{{ t('config.includeTime') }}</span
           ><ToggleSwitch :model-value="!!draft.time" @update:model-value="toggleTime"
         /></label>
-        <small v-if="scheduleIssue" class="field-hint">{{ scheduleIssue }}</small>
+        <small v-if="scheduleIssue" class="field-hint" role="alert">{{ scheduleIssue }}</small>
+        <div v-if="pastReminder" class="template-actions past-actions">
+          <button type="button" class="btn" @click="chooseDate(tomorrow(Date.now()))">
+            {{ t('reminder.moveTomorrow') }}
+          </button>
+          <button type="button" class="btn" @click="toggleNotification(false)">
+            {{ t('reminder.recordOnly') }}
+          </button>
+        </div>
       </div>
       <div v-if="draft.entryType !== 'elapsed'" class="field frequency-field">
         <span id="entry-repeat-label">{{ t('config.fieldRepeat') }}</span>
@@ -451,19 +474,40 @@ defineExpose({ canSave, entryForSave });
         }}</small
         ><small v-else-if="!notificationOn">{{ t('config.repeatHint') }}</small>
       </div>
-      <div class="field">
+      <div class="field notification-field">
         <label class="inline-field">
           <span>{{ t('reminder.notification') }}</span>
-          <ToggleSwitch :model-value="notificationOn" @update:model-value="toggleNotification" />
+          <ToggleSwitch
+            :model-value="!!draft.notification"
+            :disabled="!permission?.supported || (!authorized && !draft.notification)"
+            aria-describedby="entry-permission"
+            @update:model-value="toggleNotification"
+          />
         </label>
-        <small v-if="notificationOn && notificationHint">{{ notificationHint }}</small>
-        <small v-else-if="checkingPermission" role="status">{{ t('common.loading') }}</small>
-        <small v-else-if="permissionRequired" class="field-hint" role="status">
-          {{ t('entryTemplates.permissionRequired') }}
-        </small>
-        <small v-else-if="appliedTemplate === 'payday' && !notificationOn" class="field-hint">
-          {{ t('entryTemplates.notificationsOff') }}
-        </small>
+        <small id="entry-permission" role="status">{{ permissionText }}</small>
+        <div
+          v-if="!authorized && (permissionError || permission?.supported)"
+          class="template-actions"
+        >
+          <button v-if="permissionError" class="btn" type="button" @click="refreshPermission">
+            {{ t('common.retry') }}
+          </button>
+          <button
+            v-else-if="permission?.authorization === 'notDetermined'"
+            type="button"
+            class="btn"
+            @click="requestPermission"
+          >
+            {{ t('reminder.requestPermission') }}
+          </button>
+          <button v-else type="button" class="btn" @click="openNotificationSettings">
+            {{ t('reminder.openSystemSettings') }}
+          </button>
+        </div>
+        <small v-if="notificationHint">{{ notificationHint }}</small>
+        <small v-else-if="authorized && draft.entryType === 'reminder' && !draft.notification">{{
+          t('reminder.recordOnlyHint')
+        }}</small>
       </div>
       <div class="semantic-preview" aria-live="polite">
         <EntryTypeSymbol :type="draft.entryType" />
@@ -480,7 +524,7 @@ defineExpose({ canSave, entryForSave });
           <span v-else-if="notificationOn && scheduledLatest">
             {{ t('reminder.lastNotification', { time: scheduledMomentText(scheduledLatest) }) }}
           </span>
-          <span v-else-if="notificationOn && validSchedule && !previewError">
+          <span v-else-if="notificationOn && validSchedule && !previewError && !pastReminder">
             {{ t('reminder.noUpcoming') }}
           </span>
           <span v-if="previewError">
@@ -584,9 +628,9 @@ defineExpose({ canSave, entryForSave });
         </div>
       </details>
     </fieldset>
-    <p v-if="error || validation" class="error-notice" role="alert">{{ error || validation }}</p>
+    <p v-if="error" class="error-notice" role="alert">{{ error }}</p>
     <footer class="editor-actions">
-      <small>{{ scheduleIssue || t('config.saveHint') }}</small
+      <small>{{ saveIssue }}</small
       ><button class="btn" type="button" :disabled="busy" @click="emit('cancel')">
         {{ t('config.cancel') }}</button
       ><button class="btn btn--primary" type="submit" :disabled="!canSave">

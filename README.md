@@ -2,7 +2,7 @@
   <img src="src/assets/app-icon.png" alt="" width="92" />
 </p>
 <h1 align="center">Timelet · 时屿</h1>
-<p align="center">在 Mac 菜单栏或 Windows 系统托盘里看倒数日、记录坚持的天数，也让时屿在约定的时刻提醒你。</p>
+<p align="center">在 Mac 菜单栏或 Windows 系统托盘里看倒数日、记录坚持的天数，也能记录提醒时间。系统通知目前仅支持 macOS。</p>
 <p align="center">
   <a href="https://github.com/littleseven2003/Timelet/releases/tag/v0.3.1"><img src="https://img.shields.io/badge/版本-v0.3.1-30778A" alt="版本 v0.3.1" /></a>
   <img src="https://img.shields.io/badge/macOS-Apple%20Silicon%20%2F%20Intel-48796E" alt="macOS（Apple Silicon / Intel）" />
@@ -42,7 +42,7 @@
   <tr>
     <td width="50%" valign="top">
       <h3>系统通知</h3>
-      <p><strong>到点收到系统通知，忙时可以稍后处理。</strong></p>
+      <p><strong>在 Mac 上授权后，到点收到系统通知，忙时可以稍后处理。</strong></p>
       <p>在时屿里点「稍后提醒」，选择 5、10 或 30 分钟后再提醒。</p>
     </td>
     <td width="50%" valign="top">
@@ -92,6 +92,8 @@
 ## 下载与安装
 
 **推荐访问 [Timelet 官网](https://littleseven2003.github.io/Timelet/)**。官网会根据系统和处理器架构推荐安装包，支持切换正式版与测试版。下载较慢时，可在 GitHub 直连和四条国内加速线路之间切换。
+
+**Windows 版仅记录提醒时间，不会发送系统通知。** macOS 版需允许系统通知并保持时屿运行。
 
 也可以直接下载 **v0.3.1 正式版**：
 
@@ -150,7 +152,7 @@
 <details>
 <summary>到了时间，为什么没收到通知？</summary>
 
-**确认时屿正在运行，再检查通知权限和条目设置。** 在「设置 → 提醒与通知」中查看权限状态。若尚未授权，点「请求通知权限」或「打开系统通知设置」，允许 Timelet 发送通知。再打开对应条目，确认已启用「系统通知」。
+**Windows 版仅记录，不会发送系统通知。** 在 Mac 上，请保持时屿运行，并在「设置 → 提醒与通知」中查看权限。开发版也可在编辑条目时直接请求权限。若此前拒绝过，请点「打开系统通知设置」，允许 Timelet 发送通知。最后确认条目的「系统通知」开关已开启。
 
 </details>
 

@@ -112,6 +112,11 @@ export default {
     },
   },
   reminder: {
+    pastSingle: 'This time has passed. Choose a future time or turn off notifications.',
+    moveTomorrow: 'Same time tomorrow',
+    recordOnly: 'Turn off notifications',
+    recordOnlyHint: 'Record only. No system notification will be sent.',
+    inFiveMinutes: 'In 5 min',
     dateAndTime: 'Reminder date and time',
     notification: 'System notification',
     dateOnlyHint: 'Reminds you at 09:00 on the target date.',
@@ -162,7 +167,7 @@ export default {
       authorized: 'Authorized',
       provisional: 'Provisionally authorized',
       unknown: 'Unknown system authorization status',
-      unsupported: 'System notifications are unavailable on this platform.',
+      unsupported: 'This platform only records entries. No system notifications will be sent.',
       unbundled: 'Launch the macOS app bundle to use system notifications.',
     },
   },
@@ -171,9 +176,6 @@ export default {
     project: 'Project milestone',
     anniversary: 'Anniversary',
     payday: 'Payday reminder',
-    notificationsOff: 'Turn on notifications to get system reminders.',
-    permissionRequired:
-      'Notifications are off. Check system notification permissions in Timelet Settings and try again.',
   },
   config: {
     typeReminder: 'Reminder',

@@ -1,4 +1,4 @@
-import type { Entry, ReminderPermission } from '../types/entry';
+import type { Entry } from '../types/entry';
 import { dateIso, startOfToday } from './entries';
 
 export const entryTemplates = ['project', 'anniversary', 'payday'] as const;
@@ -38,15 +38,4 @@ export function applyEntryTemplate(
   }
   next.date = dateIso(date);
   return next;
-}
-
-export async function canEnableTemplateNotification(
-  readPermission: () => Promise<ReminderPermission>,
-): Promise<boolean> {
-  try {
-    const { authorization } = await readPermission();
-    return authorization === 'authorized' || authorization === 'provisional';
-  } catch {
-    return false;
-  }
 }

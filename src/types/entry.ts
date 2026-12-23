@@ -3,7 +3,7 @@ export type EntryType = 'countdown' | 'elapsed' | 'reminder';
 /** 条目天数展示单位 */
 export type DisplayUnit = 'day' | 'week' | 'month' | 'year';
 
-/** 循环规则（仅带时刻的条目生效） */
+/** 循环规则（纯日期倒数日支持周、月、年） */
 export type RepeatRule = 'daily' | 'workday' | 'weekly' | 'monthly' | 'yearly';
 
 /** 提醒规则，与 Rust NotificationRule 的 camelCase 序列化一致 */
@@ -64,6 +64,8 @@ export interface ReminderSnapshot {
 }
 
 export interface ReminderPermission {
+  /** 当前平台和运行方式是否已启用原生调度器 */
+  supported: boolean;
   authorization:
     'notDetermined' | 'denied' | 'authorized' | 'provisional' | 'unknown' | 'unsupported';
   alertsEnabled: boolean;
