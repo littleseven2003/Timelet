@@ -7,10 +7,10 @@ use std::{
     time::Duration,
 };
 
-use chrono::{DateTime, Local, LocalResult, NaiveDate, TimeZone, Utc};
+use chrono::{DateTime, Local, LocalResult, TimeZone, Utc};
 use tauri::{AppHandle, Listener, Manager};
 
-use crate::reminders::entry_deadline;
+use crate::reminders::{entry_deadline, entry_target_date};
 use crate::settings::{self, TrayDisplay};
 use crate::storage::Entry;
 
@@ -224,8 +224,8 @@ fn summarize<Tz: TimeZone>(entry: &Entry, now: DateTime<Utc>, tz: &Tz) -> Option
         let (unit_size, unit) = timed_unit(magnitude);
         (millis, magnitude / unit_size, unit)
     } else {
-        let date = NaiveDate::parse_from_str(&entry.date, "%Y-%m-%d").ok()?;
-        let days = (date - now.with_timezone(tz).date_naive()).num_days();
+        let today = now.with_timezone(tz).date_naive();
+        let days = (entry_target_date(entry, today)? - today).num_days();
         (days, days.unsigned_abs(), "d")
     };
     let sign = match (elapsed, delta.signum()) {
@@ -267,6 +267,42 @@ mod tests {
             archived: None,
             created_at: updated_at.into(),
             updated_at: updated_at.into(),
+        }
+    }
+
+    #[test]
+    fn date_only_repeats_use_the_local_calendar_target_on_both_platforms() {
+        let tz = FixedOffset::east_opt(8 * 3600).unwrap();
+        for (date, repeat, instant, expected) in [
+            ("2024-02-29", Some("yearly"), "2026-02-28T15:59:59Z", "0d"),
+            (
+                "2024-02-29",
+                Some("yearly"),
+                "2026-02-28T16:00:00Z",
+                "↓364d",
+            ),
+            ("2026-01-31", Some("monthly"), "2026-02-28T04:00:00Z", "0d"),
+            (
+                "2026-01-31",
+                Some("monthly"),
+                "2026-02-28T16:00:00Z",
+                "↓30d",
+            ),
+            ("2026-02-21", Some("weekly"), "2026-02-28T16:00:00Z", "↓6d"),
+            ("2026-02-28", None, "2026-02-28T16:00:00Z", "−1d"),
+        ] {
+            let mut target = entry("a", "old");
+            target.date = date.into();
+            target.repeat = repeat.map(String::from);
+            let summary = summarize(&target, at(instant), &tz);
+            assert_eq!(
+                platform_display("macos", summary.as_deref()),
+                PlatformDisplay::Title(expected.into())
+            );
+            assert_eq!(
+                platform_display("windows", summary.as_deref()),
+                PlatformDisplay::Tooltip(Some(expected.into()))
+            );
         }
     }
 

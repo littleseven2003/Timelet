@@ -14,6 +14,7 @@ import {
   formatEntryText,
   isValidDate,
   parseLocalDate,
+  notificationIsTarget,
 } from '../utils/entries';
 import {
   applyEntryTemplate,
@@ -145,10 +146,7 @@ const scheduledLatest = computed(() => schedule.value?.latest ?? null);
 const nextTiming = computed(() => {
   if (!notificationOn.value || !scheduledNext.value) return undefined;
   const entry = draft.value;
-  // 提醒以“下一次通知”为展示时刻；循环倒数日沿用下一次发生，但开启提前
-  // 阶段后阶段节点早于目标日，不能拿它覆盖倒数日的目标。
-  if (entry.entryType === 'reminder') return { plannedAt: scheduledNext.value.plannedAt };
-  if (entry.entryType === 'countdown' && entry.repeat && !entry.notification?.countdownStages) {
+  if (entry.entryType === 'reminder' || notificationIsTarget(entry)) {
     return { plannedAt: scheduledNext.value.plannedAt };
   }
   return undefined;

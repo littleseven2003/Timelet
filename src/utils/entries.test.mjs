@@ -555,3 +555,31 @@ test('纯日期倒数日支持周/月/年重复，当天保持命中、次日零
   assert.equal(progress.end, '2027-05-20');
   assert.equal(progress.days, 364);
 });
+
+test('纯日期目标与通知分开，完成、九点和午夜前后各视图日期一致', () => {
+  process.env.TZ = 'Asia/Shanghai';
+  const birthday = entry({ date: '2024-02-29', repeat: 'yearly' });
+  for (const [local, pending, expected] of [
+    ['2026-02-28T08:59', false, '2026-02-28'],
+    ['2026-02-28T09:01', true, '2026-02-28'],
+    ['2026-02-28T09:01', false, '2026-02-28'],
+    ['2026-02-28T23:59', false, '2026-02-28'],
+    ['2026-03-01T00:00', false, '2027-02-28'],
+  ]) {
+    const now = Date.parse(local);
+    const today = expected === '2026-02-28';
+    const timing = {
+      pending,
+      plannedAt: scheduled(local.endsWith('08:59') ? '2026-02-28T09:00' : '2027-02-28T09:00')
+        .plannedAt,
+    };
+    assert.equal(
+      u.formatEntryText(birthday, now, translate, timing).key,
+      today ? 'panel.today' : 'panel.daysLeft',
+    );
+    assert.equal(u.effectiveDateIso(birthday, now, timing), expected);
+    assert.ok(u.formatEntryScheduleMeta(birthday, now, (k) => k, timing).includes(expected));
+    assert.equal(u.sectionOf(birthday, now, timing), today ? 'now' : 'later');
+    assert.equal(u.timelineGroups([birthday], now, () => timing).days[0].date, expected);
+  }
+});
