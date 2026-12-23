@@ -1,9 +1,11 @@
 use crate::persistence::{DataFile, Document, ParseError, Parsed};
-#[cfg(test)]
 use crate::reminders::Occurrence;
 use crate::reminders::{NotificationRule, OccurrenceStatus, ReminderState, RepeatKind};
 use crate::settings::Settings;
-use std::{collections::HashMap, sync::Arc};
+use std::{
+    collections::HashMap,
+    sync::{Arc, Mutex},
+};
 
 use chrono::{DateTime, SecondsFormat, Utc};
 use serde::{Deserialize, Serialize};
@@ -1035,8 +1037,153 @@ pub struct EntryListSnapshot {
     pub(crate) near_isle_entry_id: Option<String>,
 }
 
+#[derive(Deserialize, Clone, Copy)]
+#[serde(rename_all = "camelCase")]
+pub enum EntryAction {
+    Archive,
+    Restore,
+    Delete,
+}
+
+// 只保留最近一次操作，撤销令牌不携带数据，前端不能伪造发生记录。
+struct EntryUndo {
+    token: String,
+    original: Entry,
+    position: usize,
+    after: Option<Entry>,
+    featured: bool,
+    occurrences: Vec<Occurrence>,
+}
+
+fn undo_conflict() -> String {
+    crate::locale::tr(
+        "条目或关联数据已变化，无法执行此操作",
+        "The entry or related data changed. This action cannot be applied.",
+    )
+    .into()
+}
+
+impl Store {
+    fn change_entry_state(
+        &mut self,
+        id: &str,
+        expected: &str,
+        action: EntryAction,
+        token: String,
+    ) -> Result<EntryUndo, String> {
+        let position = self
+            .entries
+            .iter()
+            .position(|e| e.id == id && e.updated_at == expected)
+            .ok_or_else(undo_conflict)?;
+        let original = self.entries[position].clone();
+        let featured = self.near_isle_entry_id.as_deref() == Some(id);
+        let occurrences = self
+            .reminder_state
+            .occurrences
+            .iter()
+            .filter(|o| o.entry_id == id)
+            .cloned()
+            .collect();
+        let after = match action {
+            EntryAction::Delete => {
+                self.delete_entry(id);
+                None
+            }
+            EntryAction::Archive | EntryAction::Restore => {
+                let mut next = original.clone();
+                let archived = matches!(action, EntryAction::Archive);
+                if archived == (original.archived == Some(true)) {
+                    return Err(undo_conflict());
+                }
+                next.archived = Some(archived);
+                next.updated_at = Utc::now().to_rfc3339();
+                self.upsert(next, Some(expected), None)?;
+                Some(self.entries[position].clone())
+            }
+        };
+        Ok(EntryUndo {
+            token,
+            original,
+            position,
+            after,
+            featured,
+            occurrences,
+        })
+    }
+
+    fn undo_entry_state(&mut self, undo: &EntryUndo) -> Result<(), String> {
+        let id = &undo.original.id;
+        let current = self.entries.iter().find(|e| &e.id == id);
+        if current != undo.after.as_ref()
+            || (undo.featured && self.near_isle_entry_id.is_some())
+            || self.near_isle_entry_id.as_ref() == Some(id)
+            || self
+                .reminder_state
+                .occurrences
+                .iter()
+                .any(|o| &o.entry_id == id)
+            || undo
+                .original
+                .group_id
+                .as_ref()
+                .is_some_and(|group| !self.groups.iter().any(|g| &g.id == group))
+        {
+            return Err(undo_conflict());
+        }
+        let mut restored = undo.original.clone();
+        restored.updated_at = Utc::now().to_rfc3339();
+        if let Some(slot) = self.entries.iter_mut().find(|e| &e.id == id) {
+            *slot = restored;
+        } else {
+            self.entries
+                .insert(undo.position.min(self.entries.len()), restored);
+        }
+        if undo.featured {
+            self.near_isle_entry_id = Some(id.clone());
+        }
+        self.reminder_state
+            .occurrences
+            .extend_from_slice(&undo.occurrences);
+        Ok(())
+    }
+}
+
 #[derive(Clone)]
-pub struct EntryStore(pub(crate) Arc<DataFile<Store>>);
+pub struct EntryStore(
+    pub(crate) Arc<DataFile<Store>>,
+    Arc<Mutex<Option<EntryUndo>>>,
+);
+
+impl EntryStore {
+    pub(crate) fn change_state(
+        &self,
+        id: &str,
+        expected: &str,
+        action: EntryAction,
+        token: String,
+    ) -> Result<(), String> {
+        let mut slot = self.1.lock().map_err(|_| undo_conflict())?;
+        let mut captured = None;
+        self.0.change(|store| {
+            captured = Some(store.change_entry_state(id, expected, action, token)?);
+            Ok(())
+        })?;
+        *slot = captured;
+        Ok(())
+    }
+
+    pub(crate) fn undo_state(&self, token: &str) -> Result<(), String> {
+        let mut slot = self.1.lock().map_err(|_| undo_conflict())?;
+        let undo = slot
+            .as_ref()
+            .filter(|undo| undo.token == token)
+            .ok_or_else(undo_conflict)?;
+        self.0.change(|store| store.undo_entry_state(undo))?;
+        *slot = None;
+        Ok(())
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg(any(target_os = "macos", test))]
@@ -1048,7 +1195,7 @@ pub(crate) enum NativeAction {
 
 impl EntryStore {
     pub(crate) fn new(path: std::path::PathBuf) -> Self {
-        Self(Arc::new(DataFile::new(path)))
+        Self(Arc::new(DataFile::new(path)), Arc::default())
     }
 
     pub fn list(&self) -> Result<EntrySnapshot, String> {
@@ -1224,21 +1371,37 @@ pub async fn entry_save(
 }
 
 #[tauri::command]
-pub async fn entry_delete(
+pub async fn entry_change_state(
     app: AppHandle,
-    mutation_id: Option<String>,
+    mutation_id: String,
     id: String,
+    expected_updated_at: String,
+    action: EntryAction,
 ) -> Result<(), String> {
     let handle = app.clone();
+    let token = mutation_id.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        handle.state::<EntryStore>().0.change(|store| {
-            store.delete_entry(&id);
-            Ok(())
-        })
+        handle
+            .state::<EntryStore>()
+            .change_state(&id, &expected_updated_at, action, token)
     })
     .await
     .map_err(|error| error.to_string())??;
-    notify_changed(&app, mutation_id.as_deref());
+    notify_changed(&app, Some(&mutation_id));
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn entry_undo_state(
+    app: AppHandle,
+    mutation_id: String,
+    token: String,
+) -> Result<(), String> {
+    let handle = app.clone();
+    tauri::async_runtime::spawn_blocking(move || handle.state::<EntryStore>().undo_state(&token))
+        .await
+        .map_err(|error| error.to_string())??;
+    notify_changed(&app, Some(&mutation_id));
     Ok(())
 }
 
@@ -1816,6 +1979,49 @@ mod tests {
         off.updated_at = "u4".into();
         store.upsert(off, Some("u3"), None).unwrap();
         assert!(store.reminder_state.occurrences.is_empty());
+    }
+
+    #[test]
+    fn undo_preserves_processed_and_snoozed_occurrences_and_feature() {
+        for delete in [false, true] {
+            let mut store = fixture_store(
+                reminder_entry(),
+                occurrence("r", "rev-1", "2026-10-20T09:00:00Z"),
+            );
+            store.near_isle_entry_id = Some("r".into());
+            store.reminder_state.occurrences[0].status = OccurrenceStatus::Completed;
+            let mut snoozed = occurrence("r", "rev-1", "2026-10-21T09:00:00Z");
+            snoozed.effective_at = instant("2026-10-21T09:30:00Z");
+            let mut delivered = occurrence("r", "rev-1", "2026-10-22T09:00:00Z");
+            delivered.delivery = DeliveryStatus::Submitted;
+            store
+                .reminder_state
+                .occurrences
+                .extend([snoozed, delivered]);
+            let before = store.reminder_state.clone();
+            let action = if delete {
+                EntryAction::Delete
+            } else {
+                EntryAction::Archive
+            };
+            assert!(store
+                .change_entry_state("r", "stale", action, "old".into())
+                .is_err());
+            let undo = store
+                .change_entry_state("r", "u1", action, "token".into())
+                .unwrap();
+            store.validate().unwrap();
+            assert!(store.reminder_state.occurrences.is_empty());
+            store.near_isle_entry_id = Some("another".into());
+            assert!(store.undo_entry_state(&undo).is_err());
+            store.near_isle_entry_id = None;
+            store.undo_entry_state(&undo).unwrap();
+            assert_ne!(store.entries[0].updated_at, "u1");
+            assert_eq!(store.entries[0].notification, reminder_entry().notification);
+            assert_eq!(store.reminder_state, before);
+            assert_eq!(store.near_isle_entry_id.as_deref(), Some("r"));
+            store.validate().unwrap();
+        }
     }
 
     #[test]

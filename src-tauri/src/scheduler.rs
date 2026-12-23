@@ -655,6 +655,33 @@ mod tests {
     }
 
     #[test]
+    fn undo_after_withdrawal_does_not_resubmit_a_delivered_occurrence() {
+        use crate::storage::EntryAction;
+        for action in [EntryAction::Archive, EntryAction::Delete] {
+            let due = instant("2026-10-19T09:00:00Z");
+            let fixture = Fixture::new(&[entry("r", "reminder", Some("daily"))]);
+            let adapter = Adapter::default();
+            let mut scheduler = Scheduler::default();
+            scheduler.tick(&fixture.store, &adapter, due, &Utc).unwrap();
+            let before = fixture.occurrences();
+            assert_eq!(adapter.sends.borrow().len(), 1);
+            fixture
+                .store
+                .change_state("r", "updated", action, "undo".into())
+                .unwrap();
+            scheduler.tick(&fixture.store, &adapter, due, &Utc).unwrap();
+            assert!(fixture.store.undo_state("wrong").is_err());
+            fixture.store.undo_state("undo").unwrap();
+            assert!(fixture.store.undo_state("undo").is_err());
+            Scheduler::default()
+                .tick(&fixture.store, &adapter, due + TimeDelta::seconds(1), &Utc)
+                .unwrap();
+            assert_eq!(fixture.occurrences(), before);
+            assert_eq!(adapter.sends.borrow().len(), 1);
+        }
+    }
+
+    #[test]
     fn elapsed_is_submitted_at_a_live_crossing_and_ignored_after_restart() {
         let due = instant("2026-10-19T09:00:00Z");
         let adapter = Adapter::default();

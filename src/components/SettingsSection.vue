@@ -432,6 +432,11 @@ function confirmImport() {
         <div role="status">
           <p>{{ t('settings.backup.entries', { ...counts.entries }) }}</p>
           <p>{{ t('settings.backup.groups', { ...counts.groups }) }}</p>
+          <template v-if="strategy === 'replace'">
+            <p>{{ t('settings.backup.occurrences', { count: preview.changedOccurrences }) }}</p>
+            <p>{{ t('settings.backup.localRecords', { ...preview.localOccurrences }) }}</p>
+            <p>{{ t('settings.backup.backupRecords', { ...preview.incomingOccurrences }) }}</p>
+          </template>
         </div>
         <div class="backup-actions">
           <button

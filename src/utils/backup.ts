@@ -9,7 +9,16 @@ export interface ImportCounts {
   removed: number;
 }
 
+interface OccurrenceCounts {
+  completed: number;
+  snoozed: number;
+  pending: number;
+}
+
 export interface ImportPreview {
+  localOccurrences: OccurrenceCounts;
+  incomingOccurrences: OccurrenceCounts;
+  changedOccurrences: number;
   token: string;
   entries: ImportCounts;
   groups: ImportCounts;

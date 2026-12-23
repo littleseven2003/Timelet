@@ -58,9 +58,7 @@ const {
   busy,
   reload,
   upsert,
-  remove,
-  archive,
-  restore,
+  changeState,
   duplicate,
   reorder,
   setNearIsle,
@@ -504,32 +502,24 @@ async function toggleNearIsle(entry: Entry) {
   focusEntry(entry.id);
 }
 async function setArchived(entry: Entry, archived: boolean) {
-  if (
-    await run(
-      () => (archived ? archive(entry.id) : restore(entry.id)),
-      t(archived ? 'config.archived' : 'config.restored'),
-    )
-  ) {
-    undo.value = () => (archived ? restore(entry.id) : archive(entry.id));
+  await run(async () => {
+    const revert = await changeState(entry, archived ? 'archive' : 'restore');
+    showMessage(t(archived ? 'config.archived' : 'config.restored'));
+    undo.value = revert;
     expanded.value = null;
     focusEntry();
-  }
+  });
 }
 function askRemove(entry: Entry) {
-  const wasNearIsle = nearIsleEntryId.value === entry.id;
   pendingDialog.value = {
     title: t('config.deleteConfirmTitle'),
     text: t('config.deleteConfirmText', { name: entry.name }),
     confirm: t('config.delete'),
     danger: true,
     run: async () => {
-      await remove(entry.id);
+      const revert = await changeState(entry, 'delete');
       showMessage(t('config.deleted'));
-      undo.value = async () => {
-        if (entries.value.some((e) => e.id === entry.id)) throw new Error(t('config.undoConflict'));
-        const groupId = groupNameFor(entry) ? entry.groupId : undefined;
-        await upsert({ ...entry, groupId }, undefined, wasNearIsle);
-      };
+      undo.value = revert;
       expanded.value = null;
       focusEntry();
     },

@@ -25,8 +25,16 @@ export const saveEntry = (
   mutationId?: string,
 ) => invoke<void>('entry_save', { entry, expectedUpdatedAt, nearIsle, mutationId });
 
-export const deleteEntry = (id: string, mutationId?: string) =>
-  invoke<void>('entry_delete', { id, mutationId });
+export type EntryAction = 'archive' | 'restore' | 'delete';
+export const changeEntryState = (entry: Entry, action: EntryAction, mutationId: string) =>
+  invoke<void>('entry_change_state', {
+    id: entry.id,
+    expectedUpdatedAt: entry.updatedAt,
+    action,
+    mutationId,
+  });
+export const undoEntryState = (token: string, mutationId: string) =>
+  invoke<void>('entry_undo_state', { token, mutationId });
 
 export const createEntryGroup = (name: string, mutationId?: string) =>
   invoke<void>('group_create', { name, mutationId });

@@ -368,6 +368,10 @@ export default {
         'Entries · {added} new, {conflicts} matching, {overwritten} overwritten, {removed} removed',
       groups:
         'Groups · {added} new, {conflicts} matching, {overwritten} overwritten, {removed} removed',
+      occurrences: 'Reminder records that differ (including delivery status) · {count}',
+      localRecords: 'Local · {completed} completed, {snoozed} snoozed, {pending} otherwise pending',
+      backupRecords:
+        'Backup · {completed} completed, {snoozed} snoozed, {pending} otherwise pending',
       confirm: 'Confirm import',
       exported: 'Backup saved to {path}',
       imported: 'Import complete. Rollback backup saved to {path}',
