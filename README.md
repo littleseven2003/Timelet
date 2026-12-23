@@ -4,14 +4,14 @@
 <h1 align="center">Timelet · 时屿</h1>
 <p align="center">在 Mac 菜单栏或 Windows 系统托盘里看倒数日、记录坚持的天数，也能记录提醒时间。系统通知目前仅支持 macOS。</p>
 <p align="center">
-  <a href="https://github.com/littleseven2003/Timelet/releases/tag/v0.3.1"><img src="https://img.shields.io/badge/版本-v0.3.1-30778A" alt="版本 v0.3.1" /></a>
+  <a href="https://github.com/littleseven2003/Timelet/releases/tag/v0.3.2"><img src="https://img.shields.io/badge/版本-v0.3.2-30778A" alt="版本 v0.3.2" /></a>
   <img src="https://img.shields.io/badge/macOS-Apple%20Silicon%20%2F%20Intel-48796E" alt="macOS（Apple Silicon / Intel）" />
   <img src="https://img.shields.io/badge/Windows-x64%20%2F%20ARM64-48796E" alt="Windows（x64 / ARM64）" />
   <a href="LICENSE"><img src="https://img.shields.io/badge/许可-GPL--3.0-267575" alt="GPL-3.0 许可证" /></a>
 </p>
 <p align="center">
   <a href="https://littleseven2003.github.io/Timelet/"><img src="https://img.shields.io/badge/Timelet-产品官网-126D86?style=for-the-badge" alt="访问 Timelet 产品官网" /></a>
-  <a href="https://github.com/littleseven2003/Timelet/releases/tag/v0.3.1"><img src="https://img.shields.io/badge/下载-v0.3.1-267575?style=for-the-badge" alt="下载 v0.3.1 正式版" /></a>
+  <a href="https://github.com/littleseven2003/Timelet/releases/tag/v0.3.2"><img src="https://img.shields.io/badge/下载-v0.3.2-267575?style=for-the-badge" alt="下载 v0.3.2 正式版" /></a>
 </p>
 
 <p align="center">
@@ -95,14 +95,14 @@
 
 **Windows 版仅记录提醒时间，不会发送系统通知。** macOS 版需允许系统通知并保持时屿运行。
 
-也可以直接下载 **v0.3.1 正式版**：
+也可以直接下载 **v0.3.2 正式版**：
 
 | 系统    | 处理器                      | 安装包                                                                                                                    |
 | ------- | --------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
-| macOS   | Apple 芯片（Apple Silicon） | [下载 DMG](https://github.com/littleseven2003/Timelet/releases/download/v0.3.1/Timelet-0.3.1-macos-arm64.dmg)             |
-| macOS   | Intel                       | [下载 DMG](https://github.com/littleseven2003/Timelet/releases/download/v0.3.1/Timelet-0.3.1-macos-x64.dmg)               |
-| Windows | x64                         | [下载安装程序](https://github.com/littleseven2003/Timelet/releases/download/v0.3.1/Timelet-0.3.1-windows-x64-setup.exe)   |
-| Windows | ARM64                       | [下载安装程序](https://github.com/littleseven2003/Timelet/releases/download/v0.3.1/Timelet-0.3.1-windows-arm64-setup.exe) |
+| macOS   | Apple 芯片（Apple Silicon） | [下载 DMG](https://github.com/littleseven2003/Timelet/releases/download/v0.3.2/Timelet-0.3.2-macos-arm64.dmg)             |
+| macOS   | Intel                       | [下载 DMG](https://github.com/littleseven2003/Timelet/releases/download/v0.3.2/Timelet-0.3.2-macos-x64.dmg)               |
+| Windows | x64                         | [下载安装程序](https://github.com/littleseven2003/Timelet/releases/download/v0.3.2/Timelet-0.3.2-windows-x64-setup.exe)   |
+| Windows | ARM64                       | [下载安装程序](https://github.com/littleseven2003/Timelet/releases/download/v0.3.2/Timelet-0.3.2-windows-arm64-setup.exe) |
 
 > [!NOTE]
 > **Mac**：打开苹果菜单 →「关于本机」。如果「芯片」一栏显示 Apple M 系列，选 Apple 芯片版。如果「处理器」一栏显示 Intel，选 Intel 版。
@@ -152,7 +152,7 @@
 <details>
 <summary>到了时间，为什么没收到通知？</summary>
 
-**Windows 版仅记录，不会发送系统通知。** 在 Mac 上，请保持时屿运行，并在「设置 → 提醒与通知」中查看权限。从 v0.3.2-beta.1 开始，也可在编辑条目时直接请求权限。若此前拒绝过，请点「打开系统通知设置」，允许 Timelet 发送通知。最后确认条目的「系统通知」开关已开启。
+**Windows 版仅记录，不会发送系统通知。** 在 Mac 上，请保持时屿运行，并在「设置 → 提醒与通知」中查看权限。从 v0.3.2 开始，也可在编辑条目时直接请求权限。若此前拒绝过，请点「打开系统通知设置」，允许 Timelet 发送通知。最后确认条目的「系统通知」开关已开启。
 
 </details>
 

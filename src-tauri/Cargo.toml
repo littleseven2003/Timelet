@@ -1,6 +1,6 @@
 [package]
 name = "timelet"
-version = "0.3.2-beta.1"
+version = "0.3.2"
 description = "Timelet（时屿）：常驻系统托盘的倒计时工具"
 authors = ["筱柒Littleseven"]
 edition = "2021"
