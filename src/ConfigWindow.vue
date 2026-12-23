@@ -264,14 +264,14 @@ const groups = computed(() => {
   return groupForConfig(list, structureNow.value, timingFor);
 });
 
-function focusEntry(id?: string) {
+function focusEntry(id?: string, preventScroll = false) {
   void nextTick(() => {
     const target = id
       ? Array.from(document.querySelectorAll<HTMLElement>('[data-entry-id]')).find(
           (el) => el.dataset.entryId === id,
         )
       : null;
-    (target ?? document.querySelector<HTMLElement>('[data-create]'))?.focus();
+    (target ?? document.querySelector<HTMLElement>('[data-create]'))?.focus({ preventScroll });
   });
 }
 function groupNameFor(entry: Entry) {
@@ -302,6 +302,7 @@ function entryActions(entry: Entry) {
   };
 }
 function toggleExpanded(id: string) {
+  showPanelHint.value = false;
   expanded.value = expanded.value === id ? null : id;
 }
 async function focusAfterCompletion(id: string, operation: Promise<boolean>) {
@@ -483,7 +484,8 @@ function cancelEdit() {
   leave(() => {
     editing.value = null;
     actionError.value = '';
-    focusEntry(id);
+    if (showPanelHint.value) resetContentScroll();
+    focusEntry(id, showPanelHint.value);
   });
 }
 async function persistEntry(entry: Entry) {
@@ -501,10 +503,12 @@ async function persistEntry(entry: Entry) {
 }
 async function save(entry: Entry) {
   if (busy.value || pendingDialog.value || dialogBusy.value) return;
-  if (await run(() => persistEntry(entry), t('common.saved'))) {
+  if (await run(() => persistEntry(entry))) {
     editing.value = null;
     undo.value = null;
-    focusEntry(entry.id);
+    if (showPanelHint.value) resetContentScroll();
+    else showMessage(t('common.saved'));
+    focusEntry(entry.id, showPanelHint.value);
   }
 }
 async function togglePin(entry: Entry) {
@@ -866,15 +870,17 @@ onBeforeUnmount(() => {
           v-if="isList"
           class="btn btn--primary"
           data-create
+          :aria-label="t('config.addEntry')"
+          :title="t('config.addEntry')"
           type="button"
           :disabled="busy || !loaded || !!error"
           @click="beginEdit()"
         >
-          <InterfaceSymbol name="plus" />{{ t('config.addEntry') }}
+          <InterfaceSymbol name="plus" /><span>{{ t('config.addEntry') }}</span>
         </button>
       </header>
       <div v-if="!editing && isList && !orderDraft" class="list-toolbar">
-        <label class="search"
+        <label v-if="entries.length || search" class="search"
           ><InterfaceSymbol name="search" /><input
             v-model="search"
             :aria-label="t('config.searchPlaceholder')"
@@ -889,7 +895,12 @@ onBeforeUnmount(() => {
           :disabled="busy || !loaded || !!error || !!pendingDialog"
           @select="selectGroup"
         />
-        <div class="view-switch" role="group" :aria-label="t('config.timeline.view')">
+        <div
+          v-if="entries.length"
+          class="view-switch"
+          role="group"
+          :aria-label="t('config.timeline.view')"
+        >
           <button
             v-for="option in ['list', 'timeline'] as const"
             :key="option"
@@ -1058,7 +1069,7 @@ onBeforeUnmount(() => {
             </template>
           </template>
           <footer v-if="loaded && filtered.length" class="list-count">
-            <span>{{ filtered.length }} {{ t('config.entriesUnit') }}</span>
+            <span>{{ t('config.entriesUnit', filtered.length) }}</span>
             <span v-if="!orderDraft && canOrder" class="list-count__actions">
               <button
                 class="btn btn--quiet list-count__btn"
@@ -1492,6 +1503,16 @@ nav {
   }
 }
 @media (max-width: 480px) {
+  .page-header .btn span {
+    display: none;
+  }
+  .page-header .btn {
+    padding: 7px;
+  }
+  .page-header h1 {
+    font-size: 20px;
+    margin-top: 2px;
+  }
   .nav-item:lang(en) svg {
     display: none;
   }
@@ -1519,6 +1540,22 @@ nav {
   }
   .main-content {
     padding-inline: 12px;
+  }
+}
+@media (max-width: 360px) {
+  .examples .btn {
+    padding: 6px;
+    gap: 6px;
+  }
+  .examples span {
+    font-size: 12px;
+  }
+  .view-switch__option {
+    font-size: 11px;
+    padding-inline: 5px;
+  }
+  .entry-group {
+    margin-top: 12px;
   }
 }
 .workspace--overlay {

@@ -326,5 +326,23 @@ const status = computed(() => {
   .entry-row__value {
     font-size: 16px;
   }
+  .entry-row:not(.compact) .entry-row__summary {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    gap: 4px 7px;
+    padding: 10px 4px;
+  }
+  .entry-row:not(.compact) .entry-row__body {
+    display: contents;
+  }
+  .entry-row:not(.compact) .entry-row__meta {
+    grid-column: 2 / -1;
+    overflow-wrap: anywhere;
+  }
+  .entry-row:not(.compact) .entry-row__value {
+    grid-area: 1 / 3;
+    max-width: 105px;
+    overflow-wrap: anywhere;
+  }
 }
 </style>

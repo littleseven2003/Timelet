@@ -196,7 +196,7 @@ export default {
     restore: '恢复',
     duplicate: '创建副本',
     archiveAction: '归档',
-    entriesUnit: '个条目',
+    entriesUnit: '{n} 个条目',
     featuredLabel: '近屿',
     groups: {
       now: '此时 · 今天',
